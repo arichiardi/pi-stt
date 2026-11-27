@@ -35,9 +35,7 @@ import { openEchoAudio, EchoCleanup, type EchoAudio } from "./echo.ts";
 import { VOICES, VAD_ENGINES, VAD_MODES, loadConfig, saveConfig, activeProvider, activeProviderName, resolveProvider, listAvailableProviders, normalizeVadEngine, type SttConfig, type SttEntry } from "./config.ts";
 import {
 	HANDOFF_COMPLETE_ACK,
-	STEER_ACK,
 	finalAnswerText,
-	wrapDelegation,
 } from "./delegation.ts";
 import { END_INSTRUCTIONS } from "./prompts.ts";
 import { buildStartupContext } from "./startup-context.ts";
@@ -45,13 +43,14 @@ import { createVoiceWidget } from "./ui/widget.ts";
 import { statusText } from "./ui/status.ts";
 import { TRANSCRIPT_ENTRY, VOICE_SPEECH_MESSAGE, registerVoiceRenderers } from "./ui/render.ts";
 import type { VoiceViewState } from "./ui/phases.ts";
+import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
+import { DelegationController } from "./voice/delegation.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
 	VOICE_MODE_IDS,
 	buildModeInstructions,
 	defaultBasePrompt,
-	modeRespondsAudio,
 	type VoiceMode,
 	type VoiceModeSpec,
 } from "./modes.ts";
@@ -100,8 +99,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	/** Active mode spec (dictate / unattended / debug). */
 	let spec: VoiceModeSpec = VOICE_MODES[DEFAULT_VOICE_MODE];
 	let speaking = false;
-	/** `background_agent` call in progress; the result is returned when the pi run ends. */
-	let activeCall: string | undefined;
 	/** A pi run is in progress (agent_start → agent_end). */
 	let agentRunning = false;
 	let view: VoiceViewState = { phase: "listening", speaking: false };
@@ -148,7 +145,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			speaking = false;
 			view = {
 				...view,
-				phase: activeCall ? "working" : muted ? "muted" : "listening",
+				phase: delegation.active ? "working" : muted ? "muted" : "listening",
 				speaking: false,
 			};
 			refresh();
@@ -160,33 +157,40 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		ctx.ui.setStatus(STATUS_KEY, statusText(view, ctx.ui.theme));
 	};
 
+	/** Delegation state machine: `background_agent` call -> pi turn. */
+	const delegation = new DelegationController({
+		reply: (callId, text, respond) => {
+			session?.functionCallOutput(callId, text);
+			if (respond) session?.createResponse();
+		},
+		sendTurn: (turn, steer) => {
+			if (steer) pi.sendUserMessage(turn, { deliverAs: "steer" });
+			else pi.sendUserMessage(turn);
+		},
+		isIdle: (ctx) => ctx.isIdle(),
+		enterWorking: (ctx) => {
+			view = { ...view, phase: "working" };
+			refresh();
+			setStatus(ctx);
+		},
+	});
+
 	/**
-	 * Consolidated speech. The destination is data on the mode spec:
+	 * Consolidated speech. Routing is data-driven (voice/transcript.ts):
 	 * `editor` (dictation, ENTER submits), `session` (visible message, model
 	 * context, no turn), `entry` (mic line in the console), `none`.
 	 */
-	function recordTranscript(role: "user" | "agent", text: string, ctx: ExtensionContext) {
-		const trimmed = text.trim();
-		if (!trimmed) return;
-		const target = role === "user" ? spec.userTranscript : spec.agentTranscript;
-		if (target === "none") return;
-		if (target === "editor") {
-			const current = (ctx.ui.getEditorText?.() ?? "").trimEnd();
-			ctx.ui.setEditorText(current ? `${current} ${trimmed}` : trimmed);
-			return;
-		}
-		if (target === "entry") {
-			pi.appendEntry(TRANSCRIPT_ENTRY, { role, text: trimmed });
-			return;
-		}
-		pi.sendMessage(
-			{
-				customType: VOICE_SPEECH_MESSAGE,
-				content: `${role === "user" ? "[USER]" : "[VOICE]"} ${trimmed}`,
-				display: true,
-			},
-			agentRunning ? { deliverAs: "nextTurn" } : undefined,
-		);
+	function recordTranscript(role: SpeechRole, text: string, ctx: ExtensionContext) {
+		routeTranscript(role, text, spec, {
+			appendEntry: (data) => pi.appendEntry(TRANSCRIPT_ENTRY, data),
+			sendMessage: (content) =>
+				pi.sendMessage(
+					{ customType: VOICE_SPEECH_MESSAGE, content, display: true },
+					agentRunning ? { deliverAs: "nextTurn" } : undefined,
+				),
+			setEditorText: (text) => ctx.ui.setEditorText(text),
+			getEditorText: () => ctx.ui.getEditorText?.(),
+		});
 	}
 
 	function teardown(reason: string | undefined, ctx: ExtensionContext) {
@@ -205,7 +209,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		if (oldEcho) echoCleanup.add(oldEcho);
 		void echoCleanup.flush().catch(() => ctx.ui.notify("failed to release AEC module; cleanup will be retried", "warning"));
 		speaking = false;
-		activeCall = undefined;
+		delegation.clear();
 		if (speakingTimer) clearTimeout(speakingTimer);
 		speakingTimer = undefined;
 		playhead = 0;
@@ -428,7 +432,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				break;
 
 			case "speech_stopped":
-				view = { ...view, phase: activeCall ? "working" : "listening" };
+				view = { ...view, phase: delegation.active ? "working" : "listening" };
 				refresh();
 				break;
 
@@ -464,37 +468,11 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	}
 
 	/**
-	 * `background_agent` (handoff output, V2):
-	 * - delegation off (spec): the answer stays on the realtime endpoint;
-	 * - idle: start the turn; the result returns at the end of the run;
-	 * - agent running: steer the active task, with an immediate ack.
+	 * `background_agent` (handoff output, V2): the DelegationController
+	 * (voice/delegation.ts) routes it per mode spec.
 	 */
 	function handoff(callId: string, prompt: string, ctx: ExtensionContext) {
-		if (spec.delegation === "off") {
-			session?.functionCallOutput(callId, spec.delegationRefusal);
-			if (modeRespondsAudio(spec)) session?.createResponse();
-			return;
-		}
-		const turn = wrapDelegation(prompt);
-		if (activeCall) {
-			// Steer: the original call completes at the end of the run; this one gets only the ack.
-			pi.sendUserMessage(turn, { deliverAs: "steer" });
-			session?.functionCallOutput(callId, STEER_ACK);
-			session?.createResponse();
-			return;
-		}
-		activeCall = callId;
-		view = { ...view, phase: "working" };
-		refresh();
-		setStatus(ctx);
-		try {
-			if (ctx.isIdle()) pi.sendUserMessage(turn);
-			else pi.sendUserMessage(turn, { deliverAs: "steer" });
-		} catch (error) {
-			activeCall = undefined;
-			session?.functionCallOutput(callId, `I could not start the task: ${(error as Error).message}`);
-			session?.createResponse();
-		}
+		delegation.handle(spec, callId, prompt, ctx);
 	}
 
 	// ------------------------------------------------------------------ commands
@@ -836,9 +814,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 	pi.on("agent_end", async (event, ctx) => {
 		agentRunning = false;
-		if (!session || !activeCall) return;
-		const callId = activeCall;
-		activeCall = undefined;
+		const callId = delegation.active;
+		if (!session || !callId) return;
+		delegation.clear();
 		// Result as a [BACKEND] item; then the call completion.
 		const answer = finalAnswerText(event.messages);
 		if (answer) session.backendItem(answer);
