@@ -154,3 +154,55 @@ test("clear() releases the active call", () => {
 	c.clear();
 	assert.equal(c.active, undefined);
 });
+
+// ---------------------------------------------------------------- state
+
+import { nextView, type ViewEvent, type ViewInput } from "../src/voice/state.ts";
+import type { VoiceViewState } from "../src/ui/phases.ts";
+
+const idle: VoiceViewState = { phase: "listening", speaking: false };
+const talking: VoiceViewState = { phase: "speaking", speaking: true };
+
+function reduce(view: VoiceViewState, muted: boolean, working: boolean, event: ViewEvent): VoiceViewState {
+	return nextView(view, { muted, working } as ViewInput, event);
+}
+
+test("view reducer: start and ready", () => {
+	assert.deepEqual(reduce(talking, false, false, { type: "start" }), { phase: "starting", speaking: false });
+	assert.deepEqual(reduce(idle, false, false, { type: "ready" }), { phase: "listening", speaking: false });
+	assert.deepEqual(reduce(idle, true, false, { type: "ready" }), { phase: "muted", speaking: false });
+});
+
+test("view reducer: speak and spoken", () => {
+	assert.deepEqual(reduce(idle, false, false, { type: "speak" }), { phase: "speaking", speaking: true });
+	assert.deepEqual(reduce(talking, false, true, { type: "spoken" }), { phase: "working", speaking: false });
+	assert.deepEqual(reduce(talking, true, false, { type: "spoken" }), { phase: "muted", speaking: false });
+	assert.deepEqual(reduce(talking, false, false, { type: "spoken" }), { phase: "listening", speaking: false });
+});
+
+test("view reducer: interrupt always listens", () => {
+	assert.deepEqual(reduce(talking, true, true, { type: "interrupt" }), { phase: "listening", speaking: false });
+	assert.deepEqual(reduce(idle, false, false, { type: "interrupt" }), { phase: "listening", speaking: false });
+});
+
+test("view reducer: speech stopped keeps speaking and honors working", () => {
+	assert.deepEqual(reduce(talking, false, true, { type: "speechStopped" }), { phase: "working", speaking: true });
+	assert.deepEqual(reduce(talking, false, false, { type: "speechStopped" }), { phase: "listening", speaking: true });
+});
+
+test("view reducer: working and working done", () => {
+	assert.deepEqual(reduce(talking, false, false, { type: "working" }), { phase: "working", speaking: true });
+	assert.deepEqual(reduce(idle, false, true, { type: "workingDone" }), { phase: "listening", speaking: false });
+	assert.deepEqual(reduce(idle, true, true, { type: "workingDone" }), { phase: "muted", speaking: false });
+});
+
+test("view reducer: mute and unmute", () => {
+	assert.deepEqual(reduce(talking, false, false, { type: "mute" }), { phase: "muted", speaking: true });
+	assert.deepEqual(reduce(talking, false, false, { type: "unmute" }), { phase: "speaking", speaking: true });
+	assert.deepEqual(reduce(idle, false, false, { type: "unmute" }), { phase: "listening", speaking: false });
+});
+
+test("view reducer: stop goes to the resting phase", () => {
+	assert.deepEqual(reduce(talking, false, false, { type: "stop" }), { phase: "listening", speaking: true });
+	assert.deepEqual(reduce(talking, true, false, { type: "stop" }), { phase: "muted", speaking: true });
+});

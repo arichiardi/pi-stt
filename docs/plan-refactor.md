@@ -244,7 +244,7 @@ src/
 - [x] phase 2: `src/ui/` extraction (phases table, widget, status, renderers, wave)
 - [x] phase 3: `src/audio/pipeline.ts` (pre-VAD stage chain + scorer registry)
 - [x] phase 4: `src/voice/transcript.ts` + `src/voice/delegation.ts`
-- [ ] phase 5: `src/voice/state.ts` reducer
+- [x] phase 5: `src/voice/state.ts` reducer
 - [ ] phase 6: `src/voice/commands.ts` from the mode table
 - [ ] phase 7: glue cleanup + ADR 0005
 

@@ -45,6 +45,7 @@ import { TRANSCRIPT_ENTRY, VOICE_SPEECH_MESSAGE, registerVoiceRenderers } from "
 import type { VoiceViewState } from "./ui/phases.ts";
 import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
 import { DelegationController } from "./voice/delegation.ts";
+import { nextView, type ViewEvent } from "./voice/state.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
@@ -98,7 +99,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let muted = false;
 	/** Active mode spec (dictate / unattended / debug). */
 	let spec: VoiceModeSpec = VOICE_MODES[DEFAULT_VOICE_MODE];
-	let speaking = false;
 	/** A pi run is in progress (agent_start → agent_end). */
 	let agentRunning = false;
 	let view: VoiceViewState = { phase: "listening", speaking: false };
@@ -115,8 +115,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	// here we only update state. The footer updates through setStatus().
 	const refresh = () => {};
 
-	const setPhase = (phase: VoiceViewState["phase"]) => {
-		view = { ...view, phase, speaking };
+	/** Dispatch a view event; the reducer (voice/state.ts) computes the phase. */
+	const dispatch = (event: ViewEvent) => {
+		view = nextView(view, { muted, working: Boolean(delegation.active) }, event);
 		refresh();
 	};
 
@@ -142,13 +143,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		if (speakingTimer) clearTimeout(speakingTimer);
 		speakingTimer = setTimeout(() => {
 			speakingTimer = undefined;
-			speaking = false;
-			view = {
-				...view,
-				phase: delegation.active ? "working" : muted ? "muted" : "listening",
-				speaking: false,
-			};
-			refresh();
+			dispatch({ type: "spoken" });
 			setStatus(ctx);
 		}, Math.max(0, playhead - Date.now()) + 100);
 	};
@@ -169,8 +164,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		},
 		isIdle: (ctx) => ctx.isIdle(),
 		enterWorking: (ctx) => {
-			view = { ...view, phase: "working" };
-			refresh();
+			dispatch({ type: "working" });
 			setStatus(ctx);
 		},
 	});
@@ -208,7 +202,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		echoAudio = undefined;
 		if (oldEcho) echoCleanup.add(oldEcho);
 		void echoCleanup.flush().catch(() => ctx.ui.notify("failed to release AEC module; cleanup will be retried", "warning"));
-		speaking = false;
 		delegation.clear();
 		if (speakingTimer) clearTimeout(speakingTimer);
 		speakingTimer = undefined;
@@ -217,7 +210,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		micCount = 0;
 		micLast = 0;
 		micLastAt = 0;
-		view = { phase: "listening", speaking: false };
+		dispatch({ type: "stop" });
 		ctx.ui.setWidget(WIDGET_KEY, undefined);
 		ctx.ui.setStatus(STATUS_KEY, undefined);
 		if (reason) ctx.ui.notify(`voice session ended: ${reason}`, "warning");
@@ -234,8 +227,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		micCount = 0;
 		micLast = 0;
 		micLastAt = 0;
-		view = { ...view, phase: muted ? "muted" : speaking ? "speaking" : "listening", speaking };
-		refresh();
+		dispatch(muted ? { type: "mute" } : { type: "unmute" });
 		setStatus(ctx);
 		ctx.ui.notify(muted ? "microphone muted (f9)" : "microphone active (f9)", "info");
 	}
@@ -271,7 +263,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		resolvedBaseUrl = resolved.baseUrl;
 		resolvedSource = resolved.source;
 		muted = settings.muteOnStart;
-		view = { phase: "starting", speaking: false };
+		dispatch({ type: "start" });
 		micSum = 0;
 		micCount = 0;
 		micLast = 0;
@@ -372,16 +364,14 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			return;
 		}
 
-		view = { ...view, phase: muted ? "muted" : "listening" };
+		dispatch({ type: "ready" });
 		setStatus(ctx);
 		ctx.ui.notify(`${spec.startedNote} f9 mute, /stt-live stop to end.`, "info");
 	}
 
 	function speak() {
 		// Model audio arrives through `response.output_audio.delta`; here we only mark the state.
-		speaking = true;
-		view = { ...view, phase: "speaking", speaking: true };
-		refresh();
+		dispatch({ type: "speak" });
 	}
 
 	/**
@@ -390,13 +380,11 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	 */
 	function onGateEvent(event: GateEvent, current: RealtimeSession, ctx: ExtensionContext) {
 		if (event.type === "speechStarted") {
-			speaking = false;
 			if (speakingTimer) clearTimeout(speakingTimer);
 			speakingTimer = undefined;
 			playhead = 0;
 			if (!muted) player?.stop();
-			view = { ...view, phase: "listening", speaking: false };
-			refresh();
+			dispatch({ type: "interrupt" });
 		} else {
 			current.commitAndRespond();
 		}
@@ -417,23 +405,20 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					clearTimeout(speakingTimer);
 					speakingTimer = undefined;
 				}
-				if (!speaking) speak();
+				if (!view.speaking) speak();
 				break;
 
 			case "speech_started":
 				// Barge-in: the server cancels the reply (interrupt_response); the session truncates the audio.
-				speaking = false;
 				if (speakingTimer) clearTimeout(speakingTimer);
 				speakingTimer = undefined;
 				playhead = 0;
 				player?.stop();
-				view = { ...view, phase: "listening", speaking: false };
-				refresh();
+				dispatch({ type: "interrupt" });
 				break;
 
 			case "speech_stopped":
-				view = { ...view, phase: delegation.active ? "working" : "listening" };
-				refresh();
+				dispatch({ type: "speechStopped" });
 				break;
 
 			case "user_transcript":
@@ -822,8 +807,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		if (answer) session.backendItem(answer);
 		session.functionCallOutput(callId, HANDOFF_COMPLETE_ACK);
 		session.createResponse();
-		view = { ...view, phase: muted ? "muted" : "listening" };
-		refresh();
+		dispatch({ type: "workingDone" });
 		setStatus(ctx);
 	});
 
