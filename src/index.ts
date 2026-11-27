@@ -24,7 +24,7 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Box, SelectList, Text } from "@earendil-works/pi-tui";
+import { SelectList } from "@earendil-works/pi-tui";
 import type { ChildProcess } from "node:child_process";
 import { BYTES_PER_SAMPLE, Player, Recorder, rmsLevel } from "./audio.ts";
 import { SAMPLE_RATE, type VadEngine, type VadMode } from "./config.ts";
@@ -42,12 +42,14 @@ import {
 	HANDOFF_COMPLETE_ACK,
 	STEER_ACK,
 	finalAnswerText,
-	unwrapDelegation,
 	wrapDelegation,
 } from "./delegation.ts";
 import { END_INSTRUCTIONS } from "./prompts.ts";
 import { buildStartupContext } from "./startup-context.ts";
-import { createVoiceWidget, statusText, type VoiceViewState } from "./footer.ts";
+import { createVoiceWidget } from "./ui/widget.ts";
+import { statusText } from "./ui/status.ts";
+import { TRANSCRIPT_ENTRY, VOICE_SPEECH_MESSAGE, registerVoiceRenderers } from "./ui/render.ts";
+import type { VoiceViewState } from "./ui/phases.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
@@ -62,7 +64,6 @@ import { RealtimeSession, type RealtimeSessionOptions, type VoiceEvent } from ".
 
 const WIDGET_KEY = "voice";
 const STATUS_KEY = "voice";
-const TRANSCRIPT_ENTRY = "voice-transcript";
 /** Session modes live in `modes.ts` (data); re-exported for convenience. */
 export { DEFAULT_VOICE_MODE, VOICE_MODES, VOICE_MODE_IDS, type VoiceMode, type VoiceModeSpec } from "./modes.ts";
 
@@ -120,8 +121,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let micCount = 0;
 	let micLast = 0;
 	let micLastAt = 0;
-	/** Agent audio segments, with the time they should play. */
-	let outSchedule: Array<{ at: number; level: number }> = [];
 	/** Time (ms epoch) when the already queued audio finishes playing. */
 	let playhead = 0;
 	let speakingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -145,23 +144,10 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		return Date.now() - micLastAt < 150 ? micLast : 0;
 	};
 
-	/** Highest level among segments that should already be playing at `at`. */
-	const outLevelAt = (at: number) => {
-		let level = 0;
-		while (outSchedule.length && outSchedule[0].at <= at) level = Math.max(level, outSchedule.shift()!.level);
-		return level;
-	};
-
+	/** Advance the playhead by the duration of the audio queued for playback. */
 	const scheduleOutput = (pcm: Buffer) => {
 		const bytesPerMs = (SAMPLE_RATE * BYTES_PER_SAMPLE) / 1000;
-		const segment = Math.floor(bytesPerMs * 60) & ~1;
-		let at = Math.max(Date.now(), playhead);
-		for (let off = 0; off < pcm.length; off += segment) {
-			const chunk = pcm.subarray(off, Math.min(pcm.length, off + segment));
-			outSchedule.push({ at, level: rmsLevel(chunk) });
-			at += chunk.length / bytesPerMs;
-		}
-		playhead = at;
+		playhead = Math.max(Date.now(), playhead) + pcm.length / bytesPerMs;
 	};
 
 	/** End "speaking" only after the queued audio finished playing locally. */
@@ -170,7 +156,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		speakingTimer = setTimeout(() => {
 			speakingTimer = undefined;
 			speaking = false;
-			outSchedule = [];
 			view = {
 				...view,
 				phase: activeCall ? "working" : muted ? "muted" : "listening",
@@ -206,7 +191,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		}
 		pi.sendMessage(
 			{
-				customType: "voice-speech",
+				customType: VOICE_SPEECH_MESSAGE,
 				content: `${role === "user" ? "[USER]" : "[VOICE]"} ${trimmed}`,
 				display: true,
 			},
@@ -233,7 +218,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		activeCall = undefined;
 		if (speakingTimer) clearTimeout(speakingTimer);
 		speakingTimer = undefined;
-		outSchedule = [];
 		playhead = 0;
 		micSum = 0;
 		micCount = 0;
@@ -298,13 +282,12 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		micCount = 0;
 		micLast = 0;
 		micLastAt = 0;
-		outSchedule = [];
 		playhead = 0;
 		gate = undefined;
 		vadLabel = "server";
 
 		if (ctx.mode === "tui") {
-			ctx.ui.setWidget(WIDGET_KEY, createVoiceWidget(() => ({ ...view, takeMicLevel, outLevelAt })), {
+			ctx.ui.setWidget(WIDGET_KEY, createVoiceWidget(() => ({ ...view, takeMicLevel })), {
 				placement: "aboveEditor",
 			});
 		}
@@ -430,7 +413,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			speaking = false;
 			if (speakingTimer) clearTimeout(speakingTimer);
 			speakingTimer = undefined;
-			outSchedule = [];
 			playhead = 0;
 			if (!muted) player?.stop();
 			view = { ...view, phase: "listening", speaking: false };
@@ -463,7 +445,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				speaking = false;
 				if (speakingTimer) clearTimeout(speakingTimer);
 				speakingTimer = undefined;
-				outSchedule = [];
 				playhead = 0;
 				player?.stop();
 				view = { ...view, phase: "listening", speaking: false };
@@ -869,29 +850,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 	// ------------------------------------------------------------------ events
 
-	// Hide the delegation XML in the transcript, showing only the spoken request.
-	pi.registerMarkdownTransformer((markdown) => {
-		const unwrapped = unwrapDelegation(markdown);
-		if (unwrapped === undefined) return markdown;
-		return `🎙️ ${unwrapped}`;
-	});
-
-	// Unattended mode: the transcript shows in the session stream (and reaches the model context).
-	pi.registerMessageRenderer("voice-speech", (message, { outputPad }, theme) => {
-		const content = typeof message.content === "string" ? message.content : "";
-		const [prefix, ...rest] = content.split(" ");
-		const label = prefix === "[VOICE]" ? "🔊 voice" : "🎙️ you";
-		const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
-		box.addChild(new Text(`${theme.fg("dim", label)} ${rest.join(" ")}`, 0, 0));
-		return box;
-	});
-
-	pi.registerEntryRenderer(TRANSCRIPT_ENTRY, (entry, _options, theme) => {
-		const data = (entry as { data?: { role?: string; text?: string } }).data;
-		if (!data?.text) return undefined;
-		const prefix = data.role === "user" ? "🎙️ you" : "🔊 agent";
-		return new Text(`${theme.fg("dim", prefix)} ${data.text}`, 0, 0);
-	});
+	// Hide the delegation XML in the transcript, show the [USER]/[VOICE] lines
+	// and the debug mic lines (ui/render.ts).
+	registerVoiceRenderers(pi);
 
 	pi.on("agent_start", () => {
 		agentRunning = true;

@@ -238,10 +238,10 @@ src/
 
 ## Progress (unattended run)
 
-- [ ] commit: session modes + one-line voice status (working tree)
-- [ ] commit: docs/plan-refactor.md
-- [ ] phase 1: `src/modes.ts` mode table; index reads the spec
-- [ ] phase 2: `src/ui/` extraction (phases table, widget, status, renderers, wave)
+- [x] commit: session modes + one-line voice status (working tree)
+- [x] commit: docs/plan-refactor.md
+- [x] phase 1: `src/modes.ts` mode table; index reads the spec
+- [x] phase 2: `src/ui/` extraction (phases table, widget, status, renderers, wave)
 - [ ] phase 3: `src/audio/pipeline.ts` (pre-VAD stage chain + scorer registry)
 - [ ] phase 4: `src/voice/transcript.ts` + `src/voice/delegation.ts`
 - [ ] phase 5: `src/voice/state.ts` reducer

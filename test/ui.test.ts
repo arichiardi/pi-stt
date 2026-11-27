@@ -1,10 +1,13 @@
-/** Voice meter tests: perceptual scale, wave with history, fixed width. */
+/** Voice UI tests: phase table, meter scale, wave with history, widget row. */
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { test } from "node:test";
 
 register("./stub-hooks.mjs", import.meta.url);
-const { createVoiceWidget, AutoGain, envelope, levelToUnit, meter, wave } = await import("../src/footer.ts");
+const { createVoiceWidget } = await import("../src/ui/widget.ts");
+const { PHASES } = await import("../src/ui/phases.ts");
+const { statusText } = await import("../src/ui/status.ts");
+const { AutoGain, envelope, levelToUnit, meter, wave } = await import("../src/ui/wave.ts");
 
 test("typical speech (RMS 0.02-0.1) produces bars above the floor", () => {
 	for (const rms of [0.02, 0.05, 0.1]) assert.ok(levelToUnit(rms) > 0.2, `rms ${rms}`);
@@ -76,4 +79,21 @@ test("one row: dot, phase and bars; visible floor on silence", () => {
 		assert.equal(rows.length, 1);
 		assert.match(rows[0], /● listening  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
 	} finally { widget.dispose(); }
+});
+
+test("phase table is the single source for labels and dots", () => {
+	assert.equal(Object.keys(PHASES).sort().join(","), "listening,muted,speaking,starting,stopping,working");
+	assert.equal(PHASES.listening.label, "listening");
+	assert.equal(PHASES.starting.label, "connecting");
+	assert.equal(PHASES.muted.dot, "off");
+	assert.equal(PHASES.muted.labelColor, "dim");
+	assert.equal(PHASES.listening.dot, "on");
+	assert.equal(PHASES.listening.barColor, "accent");
+});
+
+test("status text follows the phase table", () => {
+	const theme = { fg: (_color: string, text: string) => text };
+	assert.equal(statusText({ phase: "listening", speaking: false }, theme), "voice ● listening");
+	assert.equal(statusText({ phase: "muted", speaking: false }, theme), "voice ○ muted");
+	assert.equal(statusText({ phase: "working", speaking: false }, theme), "voice ● delegated");
 });
