@@ -48,18 +48,30 @@ To update an existing npm install, run `pi update --extensions`.
 
 | Command / key | Effect |
 |---|---|
-| `/stt-live` or `/stt-live start` | start the session (idempotent) |
+| `/stt-live` or `/stt-live start` or `/stt-live dictate` | start the session in dictation mode (idempotent): your words land in the editor, ENTER sends them as a normal turn |
+| `/stt-live unattended` | start in **unattended (experimental)** mode: your words appear in the session and reach the agent automatically, no ENTER; the voice model can delegate work |
+| `/stt-live debug` | start a test session (voice link only): your transcript prints in the console, nothing reaches the pi session |
 | `/stt-live stop` | end the session and release mic/player |
 | `/stt-live mute` / `unmute` | microphone (does not affect playback) |
 | `f9` | toggle mute |
 | `/stt-live settings` | choose the voice; ↑↓ plays a preview (sample is generated once and cached in `<agentDir>/voice/previews/`) (applies to the next session) |
-| `/stt-live status` | state, voice, model, credential, devices |
+| `/stt-live status` | state, mode, voice, model, credential, devices |
 
-UI: a widget above the editor (`voice ● listening` / `mic ▁ ▂ ▄ ▆ █ ▅ ▃ ▂ ▁ ▁` /
-`f9 mute` / `/stt-live stop`) plus a line in the native footer, which keeps showing
-tokens/git/model. Consolidated speech appears in history and enters the agent
-context as a `[USER]` message without triggering a turn (`sendMessage` without
-`triggerTurn`), so it enters the model context as a `TranscriptSegment`.
+UI: a single line above the editor (`● listening  ▁ ▂ ▄ ▆ █ ▅ ▃ ▂ ▁ ▁`)
+plus a line in the native footer (`voice ● listening`), which keeps showing
+tokens/git/model. The transcript is not echoed in either: in dictation it is in
+the editor, otherwise it is a message in the session stream. Per mode, consolidated
+speech is:
+
+- **dictate** (default): appended to the editor (`setEditorText`); press ENTER to
+  send it as a normal user turn. The voice model is a silent listener (no tools,
+  no audio, no response).
+- **unattended** (experimental): appended to the session as a visible `[USER]` /
+  `[VOICE]` message without triggering a turn (`sendMessage` without `triggerTurn`),
+  so the agent sees and evaluates it in the model context; the voice model can
+  delegate work via `background_agent`.
+- **debug**: the user transcript prints as a 🎙️ line in the console; the pi session
+  is not touched: no messages, no delegation, no startup context.
 
 ## Credential
 

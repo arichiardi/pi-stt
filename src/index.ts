@@ -9,8 +9,14 @@
  *   Progress and result return as `[BACKEND] …`, then
  *   `function_call_output` and a spoken reply.
  *
- * Commands: /stt-live [start|stop|mute|unmute|settings|status]
- *           /stt-provider - switch the active profile.
+ * Modes (the first argument of /stt-live selects one):
+ *   start      (default) - dictation: your words land in the editor; ENTER sends.
+ *   unattended (experimental) - your words appear in the session and reach the
+ *   agent automatically, no ENTER; the voice model can delegate work.
+ *   debug      - test the voice link: your transcript prints in the console,
+ *   nothing reaches the pi session (upstream /v1/realtime only).
+ * Other commands: /stt-live [stop|mute|unmute|status]
+ *                 /stt-provider - switch the active profile.
  * Shortcut: f9 - mute/unmute the microphone.
  *
  * Supports multiple providers: openai, llama.cpp, and any models.json entry
@@ -18,7 +24,7 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { SelectList, Text } from "@earendil-works/pi-tui";
+import { Box, SelectList, Text } from "@earendil-works/pi-tui";
 import type { ChildProcess } from "node:child_process";
 import { BYTES_PER_SAMPLE, Player, Recorder, rmsLevel } from "./audio.ts";
 import { SAMPLE_RATE, type VadEngine, type VadMode } from "./config.ts";
@@ -42,11 +48,25 @@ import {
 import { END_INSTRUCTIONS, START_INSTRUCTIONS, backendPrompt } from "./prompts.ts";
 import { buildStartupContext } from "./startup-context.ts";
 import { createVoiceWidget, statusText, type VoiceViewState } from "./footer.ts";
-import { RealtimeSession, buildInstructions, type RealtimeSessionOptions, type VoiceEvent } from "./realtime.ts";
+import { RealtimeSession, buildInstructions, type RealtimeSessionOptions, type SessionUpdateOptions, type VoiceEvent } from "./realtime.ts";
 
 const WIDGET_KEY = "voice";
 const STATUS_KEY = "voice";
 const TRANSCRIPT_ENTRY = "voice-transcript";
+/** Session modes. The first argument of `/stt-live` selects one. */
+export type VoiceMode = "dictate" | "unattended" | "debug";
+export const VOICE_MODES: readonly VoiceMode[] = ["dictate", "unattended", "debug"];
+/** Default mode for a bare `/stt-live` / `/stt-live start`. */
+export const DEFAULT_VOICE_MODE: VoiceMode = "dictate";
+/** Appended to the instructions in debug mode (test session, no backend). */
+const DEBUG_INSTRUCTIONS =
+	"Debug mode: the backend agent is not connected. Never call background_agent. " +
+	"The user is testing the voice link; answer conversationally only.";
+/** Full instructions in dictate mode (silent listener; words go to the editor). */
+const DICTATE_INSTRUCTIONS =
+	"Dictation mode: you are the speech engine of a dictation interface. The user's words " +
+	"are written into a text editor for the user to review and submit with ENTER. " +
+	"Never speak, never produce output, never call any tool.";
 
 /** External dependencies (socket, AEC, microphone, player). Injectable for tests. */
 export interface VoiceDeps {
@@ -88,6 +108,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let echoAudio: EchoAudio | undefined;
 	const echoCleanup = new EchoCleanup();
 	let muted = false;
+	/** Session mode (dictate / unattended / debug). */
+	let mode: VoiceMode = DEFAULT_VOICE_MODE;
 	let speaking = false;
 	/** `background_agent` call in progress; the result is returned when the pi run ends. */
 	let activeCall: string | undefined;
@@ -115,11 +137,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	};
 
 	const active = () => Boolean(session);
-
-	const caption = (text: string | undefined) => {
-		view = { ...view, caption: text ? text.replace(/\s+/g, " ").slice(0, 120) : undefined };
-		refresh();
-	};
 
 	const takeMicLevel = () => {
 		// With a 30 ms tick and 20 ms frames, some ticks bring no new frame: keep the last level instead of zeroing (avoids flicker).
@@ -171,25 +188,41 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	};
 
 	/**
-	 * Consolidated speech enters the pi history without triggering a turn (`sendMessage`
-	 * without `triggerTurn`), written as a TranscriptSegment into the model context.
-	 * The display uses the persisted entry next to it.
+	 * Consolidated speech, per mode:
+	 * - dictate: the user transcript is appended to the editor; ENTER submits it.
+	 * - unattended: the transcript enters the pi history without triggering a turn
+	 *   (`sendMessage` without `triggerTurn`), visible in the session stream, so the
+	 *   agent can evaluate it.
+	 * - debug: only the user transcript is printed in the console (mic line);
+	 *   nothing reaches the pi session.
 	 */
-	function recordTranscript(role: "user" | "agent", text: string) {
-		if (!text.trim()) return;
-		pi.appendEntry(TRANSCRIPT_ENTRY, { role, text });
-		caption(text);
-		if (role === "user") {
-			pi.sendMessage(
-				{ customType: "voice-speech", content: `[USER] ${text.trim()}`, display: false },
-				agentRunning ? { deliverAs: "nextTurn" } : undefined,
-			);
+	function recordTranscript(role: "user" | "agent", text: string, ctx: ExtensionContext) {
+		const trimmed = text.trim();
+		if (!trimmed) return;
+		if (mode === "dictate") {
+			if (role !== "user") return;
+			const current = (ctx.ui.getEditorText?.() ?? "").trimEnd();
+			ctx.ui.setEditorText(current ? `${current} ${trimmed}` : trimmed);
+			return;
 		}
+		if (mode === "debug") {
+			if (role === "user") pi.appendEntry(TRANSCRIPT_ENTRY, { role, text: trimmed });
+			return;
+		}
+		pi.sendMessage(
+			{
+				customType: "voice-speech",
+				content: `${role === "user" ? "[USER]" : "[VOICE]"} ${trimmed}`,
+				display: true,
+			},
+			agentRunning ? { deliverAs: "nextTurn" } : undefined,
+		);
 	}
 
 	function teardown(reason: string | undefined, ctx: ExtensionContext) {
 		session?.close();
 		session = undefined;
+		mode = DEFAULT_VOICE_MODE;
 		recorder?.stop();
 		recorder = undefined;
 		player?.dispose();
@@ -234,11 +267,12 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		ctx.ui.notify(muted ? "microphone muted (f9)" : "microphone active (f9)", "info");
 	}
 
-	async function start(ctx: ExtensionContext) {
+	async function start(ctx: ExtensionContext, opts: { mode?: VoiceMode } = {}) {
 		if (active()) {
 			ctx.ui.notify("voice session already active — /stt-live stop to end it", "info");
 			return;
 		}
+		mode = opts.mode ?? DEFAULT_VOICE_MODE;
 
 		// Reload config to pick up any provider changes.
 		config = loadConfig();
@@ -285,17 +319,33 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// Show "connecting" until the session is configured; open the mic only after.
 		setStatus(ctx);
 
-		// realtime_start goes in `instructions` (V2); the API rejects a `developer` item.
-		// A provider `prompt` replaces the built-in persona; startup context is appended.
+		// Per-mode session shape: instructions, response modality, tools.
+		// A provider `prompt` replaces the built-in persona; startup context is
+		// appended only in unattended mode (the agent continues the session context).
 		const basePrompt = settings.prompt?.trim()
 			? settings.prompt.trim()
 			: `${backendPrompt(process.env.USER || process.env.USERNAME)}\n\n${START_INSTRUCTIONS}`;
-		const instructions = buildInstructions(basePrompt, buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd));
+		let instructions: string;
+		let updateOptions: SessionUpdateOptions = {};
+		if (mode === "dictate") {
+			// Silent listener: no tools, no audio, no response.
+			instructions = DICTATE_INSTRUCTIONS;
+			updateOptions = { outputModalities: ["text"], withTools: false, createResponse: false };
+		} else if (mode === "debug") {
+			// Test the voice link: a clean conversation with no pi context and no backend.
+			instructions = `${basePrompt}\n\n${DEBUG_INSTRUCTIONS}`;
+		} else {
+			instructions = buildInstructions(basePrompt, buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd));
+		}
+		// Dictate: the client VAD must not request a spoken response on commit.
+		const sessionSettings =
+			mode === "dictate" ? { ...settings, vad: { ...settings.vad, commitResponse: false } } : settings;
 		const current = new RealtimeSession({
 			apiKey: resolved.apiKey,
 			baseUrl: resolved.baseUrl,
-			settings,
+			settings: sessionSettings,
 			instructions,
+			updateOptions,
 			openSocket: deps.openSocket,
 			onEvent,
 			onClose: (reason) => {
@@ -374,12 +424,13 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 		view = { ...view, phase: muted ? "muted" : "listening" };
 		setStatus(ctx);
-		ctx.ui.notify(
-			muted
-				? "Voice connected (muted). f9 unmute, /stt-live stop to end."
-				: "Voice session started. f9 mute, /stt-live stop to end.",
-			"info",
-		);
+		const modeNote =
+			mode === "dictate"
+				? "Dictation started: your words appear in the editor; press ENTER to send."
+				: mode === "unattended"
+					? "Voice session started (unattended - experimental: your words reach the agent automatically, no ENTER)."
+					: "Voice test session started (debug: your transcript prints, nothing reaches the pi session).";
+		ctx.ui.notify(`${modeNote} f9 mute, /stt-live stop to end.`, "info");
 	}
 
 	function speak() {
@@ -444,11 +495,11 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				break;
 
 			case "user_transcript":
-				recordTranscript("user", event.text);
+				recordTranscript("user", event.text, ctx);
 				break;
 
 			case "assistant_transcript":
-				if (event.final) recordTranscript("agent", event.text);
+				if (event.final) recordTranscript("agent", event.text, ctx);
 				break;
 
 			case "background_agent":
@@ -476,10 +527,20 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 	/**
 	 * `background_agent` (handoff output, V2):
+	 * - debug/dictate: the backend is not used; the answer stays on the realtime endpoint;
 	 * - idle: start the turn; the result returns at the end of the run;
 	 * - agent running: steer the active task, with an immediate ack.
 	 */
 	function handoff(callId: string, prompt: string, ctx: ExtensionContext) {
+		if (mode === "debug") {
+			session?.functionCallOutput(callId, "Debug mode: the backend is not connected. I can only chat.");
+			session?.createResponse();
+			return;
+		}
+		if (mode === "dictate") {
+			session?.functionCallOutput(callId, "Dictation mode: I only write your words to the editor.");
+			return;
+		}
 		const turn = wrapDelegation(prompt);
 		if (activeCall) {
 			// Steer: the original call completes at the end of the run; this one gets only the ack.
@@ -505,9 +566,10 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	// ------------------------------------------------------------------ commands
 
 	pi.registerCommand("stt-live", {
-		description: "Real-time voice conversation with the agent (start | stop | mute | settings)",
+		description:
+			"Real-time voice (start/dictate | unattended experimental | debug test link | stop | mute | status)",
 		getArgumentCompletions: (prefix) =>
-			["start", "stop", "mute", "unmute", "status"]
+			["start", "dictate", "unattended", "debug", "stop", "mute", "unmute", "status"]
 				.filter((option) => option.startsWith(prefix))
 				.map((option) => ({ value: option, label: option })),
 		handler: async (args, ctx) => {
@@ -534,6 +596,15 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					}
 					if ((action === "mute") !== muted) toggleMute(ctx);
 					return;
+				case "dictate":
+				case "unattended":
+				case "debug":
+					if (active()) {
+						ctx.ui.notify(`stop the current session first (/stt-live stop), then /stt-live ${action}`, "warning");
+						return;
+					}
+					await start(ctx, { mode: action as VoiceMode });
+					return;
 				case "status": {
 				const resolved = resolveProvider(providerName);
 					const current = activeProvider(config);
@@ -547,6 +618,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 							`base url: ${resolved.baseUrl || "(none)"}`,
 							`transport: ${session?.transport?.impl ?? "-"} · auth: ${session?.transport?.authMode ?? "-"} · protocol: realtime V2`,
 							`vad: ${vadLabel}${gate ? ` · gate: ${gate.phase}` : ""}`,
+							`mode: ${mode}${mode === "unattended" ? " (experimental)" : ""}`,
 							`output: ${player ? "open" : "closed"} · input: ${recorder ? "open" : "closed"}`,
 						].join("\n"),
 						"info",
@@ -554,7 +626,10 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					return;
 				}
 				default:
-					ctx.ui.notify(`/stt-live ${action}: use start, stop, mute, unmute, or status (see /stt-settings)`, "warning");
+					ctx.ui.notify(
+						`/stt-live ${action}: use start, dictate, unattended, debug, stop, mute, unmute, or status (see /stt-settings)`,
+						"warning",
+					);
 			}
 		},
 	});
@@ -824,6 +899,16 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		return `🎙️ ${unwrapped}`;
 	});
 
+	// Unattended mode: the transcript shows in the session stream (and reaches the model context).
+	pi.registerMessageRenderer("voice-speech", (message, { outputPad }, theme) => {
+		const content = typeof message.content === "string" ? message.content : "";
+		const [prefix, ...rest] = content.split(" ");
+		const label = prefix === "[VOICE]" ? "🔊 voice" : "🎙️ you";
+		const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
+		box.addChild(new Text(`${theme.fg("dim", label)} ${rest.join(" ")}`, 0, 0));
+		return box;
+	});
+
 	pi.registerEntryRenderer(TRANSCRIPT_ENTRY, (entry, _options, theme) => {
 		const data = (entry as { data?: { role?: string; text?: string } }).data;
 		if (!data?.text) return undefined;
@@ -852,7 +937,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 	// A decision request (permission prompt, error, confirmation) is announced by voice.
 	pi.on("ui_prompt_start", async (event, ctx) => {
-		if (!session) return;
+		if (!session || mode !== "unattended") return;
 		session.backendItem(`the agent needs a decision in the terminal: ${event.title ?? event.kind}`);
 		session.createResponse();
 		refresh();

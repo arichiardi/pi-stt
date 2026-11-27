@@ -38,6 +38,7 @@ function fakePi() {
 		},
 		registerEntryRenderer() {},
 		registerMarkdownTransformer() {},
+		registerMessageRenderer() {},
 		registerShortcut() {},
 		appendEntry(type: string, data: any) {
 			entries.push({ type, data });
@@ -118,6 +119,13 @@ function setup(branch: any[] = [], overrides: Record<string, any> = {}) {
 			setStatus() {},
 			setWidget() {},
 			custom() {},
+			editorText: "",
+			getEditorText() {
+				return this.editorText;
+			},
+			setEditorText(text: string) {
+				this.editorText = text;
+			},
 		},
 	};
 	voiceExtension(pi as any, {
@@ -162,12 +170,13 @@ const backgroundAgent = (callId: string, prompt: string) => ({
 const messagesOf = (socket: { sent: any[] }) =>
 	socket.sent.filter((e) => e.type !== "session.update" && e.item?.role !== "developer");
 
-test("start envia o backend prompt, com realtime_start em instructions e sem item developer", async () => {
+test("unattended start envia o backend prompt, com realtime_start em instructions e sem item developer", async () => {
 	const env = setup([
 		{ type: "message", message: { role: "user", content: "corrige o teste do parser" } },
 		{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "feito" }] } },
 	]);
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	const update = env.socket.sent.find((e) => e.type === "session.update");
 	assert.match(update.session.instructions, /## Identity, tone, and role/);
 	assert.match(update.session.instructions, /Working directory: \/work\/projeto/);
@@ -179,7 +188,8 @@ test("start envia o backend prompt, com realtime_start em instructions e sem ite
 
 test("idle background_agent starts the turn with a delegation envelope, no output yet", async () => {
 	const env = setup();
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	env.server(backgroundAgent("call_1", "lista os arquivos do pacote"));
 	assert.equal(env.pi.sent.length, 1);
 	assert.match(env.pi.sent[0].text, /<realtime_delegation>\n {2}<input>lista os arquivos do pacote<\/input>/);
@@ -189,7 +199,8 @@ test("idle background_agent starts the turn with a delegation envelope, no outpu
 
 test("fim do run devolve [BACKEND], function_call_output e response.create nessa ordem", async () => {
 	const env = setup();
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	env.server(backgroundAgent("call_1", "faz X"));
 	await env.pi.emit("agent_end", { messages: [{ role: "assistant", content: [{ type: "text", text: "X feito." }] }] }, env.ctx);
 	const [backend, output, create] = messagesOf(env.socket);
@@ -203,7 +214,8 @@ test("fim do run devolve [BACKEND], function_call_output e response.create nessa
 
 test("background_agent with busy agent becomes steer and receives the ack for that call", async () => {
 	const env = setup();
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	env.server(backgroundAgent("call_1", "faz X"));
 	env.ctx.idle = false;
 	env.server(backgroundAgent("call_2", "and also Y"));
@@ -225,16 +237,92 @@ test("remain_silent returns empty output and does not request a response", async
 	assert.equal(messagesOf(env.socket).some((e) => e.type === "response.create"), false);
 });
 
-test("user speech goes to pi history without triggering a turn", async () => {
+test("unattended: user speech goes to pi history without triggering a turn", async () => {
 	const env = setup();
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	env.server(transcript("explain the audio module"));
 	assert.equal(env.pi.sent.length, 0, "nenhum turno iniciado pela fala");
 	assert.equal(env.pi.custom.length, 1);
 	assert.equal(env.pi.custom[0].message.content, "[USER] explain the audio module");
-	assert.equal(env.pi.custom[0].message.display, false);
+	assert.equal(env.pi.custom[0].message.display, true, "visivel no console");
 	assert.equal(env.pi.custom[0].options, undefined, "sem triggerTurn");
-	assert.deepEqual(env.pi.entries.map((e) => e.data.text), ["explain the audio module"]);
+	assert.equal(env.pi.entries.length, 0, "sem linha de mic no console");
+});
+
+test("unattended: assistant transcript is appended to pi history as [VOICE]", async () => {
+	const env = setup();
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
+	env.server({ type: "response.output_audio_transcript.done", transcript: "I will fix the parser now" });
+	assert.equal(env.pi.sent.length, 0, "nenhum turno iniciado pela fala");
+	assert.equal(env.pi.custom.length, 1);
+	assert.equal(env.pi.custom[0].message.content, "[VOICE] I will fix the parser now");
+	assert.equal(env.pi.custom[0].message.display, true, "visivel no console");
+	assert.equal(env.pi.entries.length, 0, "sem linha de speaker no console");
+});
+
+test("dictate (default): speech lands in the editor, nothing reaches pi", async () => {
+	const env = setup();
+	await startVoice(env);
+	const update = env.socket.sent.find((e) => e.type === "session.update");
+	assert.match(update.session.instructions, /Dictation mode/);
+	assert.deepEqual(update.session.output_modalities, ["text"]);
+	assert.deepEqual(update.session.tools, []);
+	env.server(transcript("fix the parser"));
+	assert.equal(env.ctx.ui.editorText, "fix the parser");
+	env.server(transcript("and run the tests"));
+	assert.equal(env.ctx.ui.editorText, "fix the parser and run the tests");
+	assert.equal(env.pi.custom.length, 0, "dictate: sem mensagem para pi");
+	assert.equal(env.pi.entries.length, 0);
+	assert.equal(env.pi.sent.length, 0);
+	assert.ok(!env.socket.sent.some((e) => e.type === "response.create"), "dictate: nunca responde");
+});
+
+test("starting a mode with an active session asks to stop first", async () => {
+	const env = setup();
+	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	env.server(transcript("hello"));
+	assert.equal(env.pi.custom.length, 0, "sessao continua em dictate");
+	assert.equal(env.ctx.ui.editorText, "hello");
+});
+
+test("debug starts a test session: mic line for the user, nothing reaches pi", async () => {
+	const env = setup();
+	await env.pi.command("stt-live").handler("debug", env.ctx);
+	await flush();
+	// instructions: debug note, no startup context (clean conversation)
+	const update = env.socket.sent.find((e) => e.type === "session.update");
+	assert.match(update.session.instructions, /Debug mode: the backend agent is not connected/);
+	assert.doesNotMatch(update.session.instructions, /Working directory/);
+	// user speech: mic line only, no pi message
+	env.server(transcript("explain the audio module"));
+	assert.deepEqual(env.pi.entries.map((e) => [e.data.role, e.data.text]), [["user", "explain the audio module"]]);
+	assert.equal(env.pi.custom.length, 0, "debug: sem mensagem para pi");
+	assert.equal(env.pi.sent.length, 0);
+	// agent speech: no line, no message
+	env.server({ type: "response.output_audio_transcript.done", transcript: "on it" });
+	assert.equal(env.pi.entries.length, 1);
+	assert.equal(env.pi.custom.length, 0);
+	// background_agent: stays on the realtime endpoint, no pi turn
+	env.server(backgroundAgent("call_d", "faz X"));
+	assert.equal(env.pi.sent.length, 0, "debug: sem turno em pi");
+	const output = messagesOf(env.socket).find((e) => e.type === "conversation.item.create" && e.item.call_id === "call_d");
+	assert.match(output.item.output, /Debug mode/);
+	assert.ok(env.socket.sent.some((e) => e.type === "response.create"), "modelo responde por voz");
+});
+
+test("mode resets after stop: the next session is dictate (default)", async () => {
+	const env = setup();
+	await env.pi.command("stt-live").handler("debug", env.ctx);
+	await flush();
+	await env.pi.command("stt-live").handler("stop", env.ctx);
+	await startVoice(env);
+	env.server(transcript("explain the audio module"));
+	assert.equal(env.pi.entries.length, 0, "dictate: sem linha de mic");
+	assert.equal(env.pi.custom.length, 0, "dictate: sem mensagem para pi");
+	assert.equal(env.ctx.ui.editorText, "explain the audio module");
 });
 
 
@@ -252,9 +340,9 @@ test("onda do mic tolera tick sem frame e decai quando a captura para", async (t
   for (let i = 0; i < frame.length; i += 2) frame.writeInt16LE(1300, i);
   env.micFrame(frame);
   t.mock.timers.tick(60);
-  assert.match(widget.render(80).slice(1).join(""), /[▂-█]/);
+  assert.match(widget.render(80)[0], /[▂-█]/);
   t.mock.timers.tick(1800);
-  assert.doesNotMatch(widget.render(80).slice(1).join(""), /[▂-█]/);
+  assert.doesNotMatch(widget.render(80)[0], /[▂-█]/);
  } finally {
   await env.pi.command("stt-live").handler("stop", env.ctx);
   widget?.dispose();
@@ -283,7 +371,8 @@ const vadGate = (labels: boolean[]) => ({
 
 test("vad cliente: appends, depois commit, depois response.create na ordem", async () => {
 	const env = setup([], vadGate([true, true, false, false, false]));
-	await startVoice(env);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
 	for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
 	const types = env.socket.sent.map((e) => e.type);
 	const appendIdx = types.indexOf("input_audio_buffer.append");

@@ -1,4 +1,12 @@
 // Test stub for @earendil-works/pi-tui: only what is needed to import index.ts without the real UI.
+export class Box {
+	constructor() {
+		this.children = [];
+	}
+	addChild(child) {
+		this.children.push(child);
+	}
+}
 export class Text {
 	constructor(text) {
 		this.text = text;

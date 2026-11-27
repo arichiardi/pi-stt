@@ -10,6 +10,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Client-side VAD for self-hosted `/v1/realtime` servers (llama.cpp, `turn_detection: null`).
   Engines: `webrtc_fvad` (libfvad WASM), `rms` fallback, `off` (server VAD). Tunable
   `onsetMs`/`hangoverMs`/`prefillMs` and `commitResponse`. Fail-open on scorer failure.
+- Session modes as the first `/stt-live` argument:
+  - `dictate` (default, also `start`): voice typing - the user transcript is appended
+    to the editor; ENTER submits it as a normal turn. The voice model is a silent
+    listener (no tools, no audio, no response).
+  - `unattended` (experimental): the transcript is appended to the session as a visible
+    `[USER]` / `[VOICE]` message (no turn), so the agent sees and evaluates it in the
+    model context; the voice model can delegate work.
+  - `debug`: test the voice link - the user transcript prints as a 🎙️ line in the
+    console; nothing reaches the pi session.
 
 ### Planned
 - Transcription agent tools (audio file / voice note transcription on demand).

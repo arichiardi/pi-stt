@@ -48,33 +48,32 @@ test("widget discards old wave on mute and does not restore it on unmute", (t) =
 	);
 	try {
 		t.mock.timers.tick(300);
-		assert.match(widget.render(80).slice(1).join(""), /[▂-█]/);
+		assert.match(widget.render(80)[0], /[▂-█]/);
 		phase = "muted";
 		level = 0;
 		t.mock.timers.tick(30);
 		phase = "listening";
-		assert.doesNotMatch(widget.render(80).slice(1).join(""), /[▂-█]/);
+		assert.doesNotMatch(widget.render(80)[0], /[▂-█]/);
 	} finally { widget.dispose(); }
 });
 
-test("stop shortcut stays whole within the available width", () => {
+test("single row stays whole within the available width", () => {
 	const widget = createVoiceWidget(() => ({ phase: "listening", speaking: false }))(
 		{ requestRender() {} }, { fg: (_color, text) => text },
 	);
 	try {
-		const header = widget.render(60)[0];
-		assert.ok(header.length <= 60, `header occupies ${header.length} columns`);
-		assert.ok(header.endsWith("/stt-live stop"));
+		const row = widget.render(60)[0];
+		assert.ok(row.length <= 60, `row occupies ${row.length} columns`);
 	} finally { widget.dispose(); }
 });
 
-test("mic and bars share a row with a visible floor on silence", () => {
+test("one row: dot, phase and bars; visible floor on silence", () => {
 	const widget = createVoiceWidget(() => ({ phase: "listening", speaking: false }))(
 		{ requestRender() {} }, { fg: (_color, text) => text },
 	);
 	try {
 		const rows = widget.render(80);
-		assert.equal(rows.length, 2);
-		assert.match(rows[1], /mic  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
+		assert.equal(rows.length, 1);
+		assert.match(rows[0], /● listening  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
 	} finally { widget.dispose(); }
 });

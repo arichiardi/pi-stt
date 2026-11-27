@@ -110,6 +110,16 @@ export function buildInstructions(backendPrompt: string, startupContext = ""): s
 	return startupContext.trim() ? `${backendPrompt.trim()}\n\n${startupContext.trim()}` : backendPrompt.trim();
 }
 
+/** Per-session overrides for `session.update` (mode-specific behavior). */
+export interface SessionUpdateOptions {
+	/** Response output modalities (default `["audio"]`). */
+	outputModalities?: string[];
+	/** Include the voice tools `background_agent`/`remain_silent` (default true). */
+	withTools?: boolean;
+	/** Server VAD requests a response after each turn (default true). */
+	createResponse?: boolean;
+}
+
 /**
  * `session.update` payload for V2 (conversational mode).
  * `model` goes in the URL.
@@ -117,13 +127,14 @@ export function buildInstructions(backendPrompt: string, startupContext = ""): s
 export function buildSessionUpdate(
 	settings: SttEntry,
 	instructions: string,
+	update: SessionUpdateOptions = {},
 ): Record<string, unknown> {
 	return {
 		type: "session.update",
 		session: {
 			type: "realtime",
 			instructions,
-			output_modalities: ["audio"],
+			output_modalities: update.outputModalities ?? ["audio"],
 			audio: {
 				input: {
 					format: { type: "audio/pcm", rate: PCM_RATE },
@@ -134,7 +145,7 @@ export function buildSessionUpdate(
 					turn_detection: settings.vad && settings.vad.engine !== "server" ? null : {
 						type: "server_vad",
 						interrupt_response: true,
-						create_response: true,
+						create_response: update.createResponse ?? true,
 						silence_duration_ms: 500,
 					},
 				},
@@ -144,7 +155,7 @@ export function buildSessionUpdate(
 					...(settings.language ? { language: settings.language } : {}),
 				},
 			},
-			tools: [
+			tools: update.withTools === false ? [] : [
 				{
 					type: "function",
 					name: BACKGROUND_AGENT_TOOL,
@@ -187,6 +198,8 @@ export interface RealtimeSessionOptions {
 	settings: SttEntry;
 	/** Full instructions (backend prompt + startup context). */
 	instructions: string;
+	/** Mode-specific `session.update` overrides. */
+	updateOptions?: SessionUpdateOptions;
 	/** Developer item sent after `session.updated` (session start). */
 	startItem?: string;
 	/** Socket opener. Default: `openRealtimeSocket`; injectable for tests. */
@@ -251,7 +264,7 @@ export class RealtimeSession {
 				onOpen: () => {
 					if (this.state !== "connecting") return;
 					this.state = "configuring";
-					this.send(buildSessionUpdate(this.options.settings, this.options.instructions));
+					this.send(buildSessionUpdate(this.options.settings, this.options.instructions, this.options.updateOptions));
 				},
 				onMessage: (data) => this.handleMessage(data),
 				onClose: (code, reason) => {

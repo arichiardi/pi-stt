@@ -1,16 +1,16 @@
 /**
  * Voice session view in the terminal.
  *
- * Status line for the voice session, with the pi agent as the subject:
- *   voice ● speaking              f9 mute    /stt-live stop
- *   mic ▅▆▇▅▃▂   pi ▁▂▃▅▇█
+ * One-line status above the editor:
+ *   ● listening  ▁ ▂ ▄ ▆ █ ▅ ▃ ▂ ▁ ▁
  *
  * Uses `setWidget` above the editor (animated, redraws each frame) plus `setStatus`
- * in the native footer, which still shows tokens/git/model.
+ * in the native footer, which still shows tokens/git/model. The transcript is not
+ * shown here: it is already in the editor/session stream.
  */
 
 import type { Component, TUI, Theme } from "@earendil-works/pi-tui";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 
 export type VoicePhase = "starting" | "listening" | "muted" | "speaking" | "working" | "stopping";
 
@@ -22,8 +22,6 @@ export interface VoiceViewState {
 	outLevelAt?: (at: number) => number;
 	/** Agent speech in progress. */
 	speaking: boolean;
-	/** Last recognized transcript (user or agent). */
-	caption?: string;
 }
 
 const BLOCKS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -136,8 +134,7 @@ function phaseLabel(state: VoiceViewState): string {
 
 export function statusText(state: VoiceViewState, theme: Theme): string {
 	const dot = state.phase === "muted" ? theme.fg("dim", "○") : theme.fg("accent", "●");
-	const caption = state.caption ? theme.fg("dim", ` ${truncateToWidth(state.caption, 60)}`) : "";
-	return `${theme.fg("muted", "voice")} ${dot} ${theme.fg("dim", phaseLabel(state))}${caption}`;
+	return `${theme.fg("muted", "voice")} ${dot} ${theme.fg("dim", phaseLabel(state))}`;
 }
 
 class VoiceWidget implements Component {
@@ -184,31 +181,9 @@ class VoiceWidget implements Component {
 		const state = this.state();
 		const theme = this.theme;
 		const dot = state.phase === "muted" ? theme.fg("dim", "○") : theme.fg("accent", "●");
-		const label = theme.fg(state.phase === "muted" ? "dim" : "muted", ` ${phaseLabel(state)}`);
-
-		const left = `${theme.fg("muted", "voice")} ${dot}${label}`;
-		const hintMute = state.phase === "muted" ? "f9 unmute" : "f9 mute";
-		const right =
-			theme.fg("dim", hintMute) + theme.fg("muted", "   ") + theme.fg("dim", "/stt-live stop");
-		const pad = " ".repeat(Math.max(1, width - 2 - visibleWidth(left) - visibleWidth(right)));
-
-		const micMuted = state.phase === "muted";
-		// Separate bars show the recent speech history.
-		const micBars = wave(micMuted ? [] : this.micHistory, BARS).split("").join(" ");
-		const mic = `${theme.fg("muted", "mic")}  ${theme.fg(micMuted ? "dim" : "accent", micBars)}`;
-		const out = state.speaking
-			? `    ${theme.fg("muted", "pi")}  ${theme.fg("accent", wave(this.outHistory, BARS).split("").join(" "))}`
-			: "";
-		const detail = `  ${mic}${out}`;
-		const captionWidth = Math.max(0, width - visibleWidth(detail) - 3);
-		const caption = state.caption && captionWidth > 0
-			? theme.fg("dim", `   ${truncateToWidth(state.caption, captionWidth)}`)
-			: "";
-
-		return [
-			truncateToWidth(`  ${left}${pad}${right}`, width),
-			truncateToWidth(`${detail}${caption}`, width),
-		];
+		const label = theme.fg(state.phase === "muted" ? "dim" : "muted", phaseLabel(state));
+		const bars = wave(state.phase === "muted" ? [] : this.micHistory, BARS).split("").join(" ");
+		return [truncateToWidth(`  ${dot} ${label}  ${theme.fg(state.phase === "muted" ? "dim" : "accent", bars)}`, width)];
 	}
 }
 
