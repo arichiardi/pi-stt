@@ -27,14 +27,9 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { SelectList } from "@earendil-works/pi-tui";
 import type { ChildProcess } from "node:child_process";
 import { BYTES_PER_SAMPLE, Player, Recorder, rmsLevel } from "./audio.ts";
-import { SAMPLE_RATE, type VadEngine, type VadMode } from "./config.ts";
-import {
-	SpeechGate,
-	createScorer as loadScorer,
-	type FrameScorer,
-	type GateEvent,
-	type SpeechGateOptions,
-} from "./audio/vad.ts";
+import { SAMPLE_RATE, type VadMode } from "./config.ts";
+import type { GateEvent } from "./audio/vad.ts";
+import { createVadPipeline, defaultScorerDeps, type ScorerDeps, type VadPipeline } from "./audio/pipeline.ts";
 import { ensurePreview, playPreviewFile } from "./previews.ts";
 import { openEchoAudio, EchoCleanup, type EchoAudio } from "./echo.ts";
 import { VOICES, VAD_ENGINES, VAD_MODES, loadConfig, saveConfig, activeProvider, activeProviderName, resolveProvider, listAvailableProviders, normalizeVadEngine, type SttConfig, type SttEntry } from "./config.ts";
@@ -67,24 +62,19 @@ const STATUS_KEY = "voice";
 /** Session modes live in `modes.ts` (data); re-exported for convenience. */
 export { DEFAULT_VOICE_MODE, VOICE_MODES, VOICE_MODE_IDS, type VoiceMode, type VoiceModeSpec } from "./modes.ts";
 
-/** External dependencies (socket, AEC, microphone, player). Injectable for tests. */
-export interface VoiceDeps {
+/** External dependencies (socket, AEC, microphone, player, VAD). Injectable for tests. */
+export interface VoiceDeps extends ScorerDeps {
 	openSocket?: RealtimeSessionOptions["openSocket"];
 	openEcho: () => Promise<EchoAudio>;
 	createPlayer: (...args: ConstructorParameters<typeof Player>) => Player;
 	createRecorder: (...args: ConstructorParameters<typeof Recorder>) => Recorder;
-	/** Build the VAD scorer. Injectable; the default loads libfvad (WASM). */
-	createScorer: (engine: VadEngine, mode: VadMode, onWarn: (message: string) => void) => Promise<FrameScorer | null>;
-	/** Build the gate. Injectable; the default uses `SpeechGate`. */
-	createGate: (options: SpeechGateOptions) => SpeechGate;
 }
 
 const DEFAULT_DEPS: VoiceDeps = {
 	openEcho: () => openEchoAudio(),
 	createPlayer: (backend, onError) => new Player(backend, onError),
 	createRecorder: (handlers) => new Recorder(handlers),
-	createScorer: (engine, mode, onWarn) => loadScorer(engine, mode, onWarn),
-	createGate: (options) => new SpeechGate(options),
+	...defaultScorerDeps,
 };
 
 export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
@@ -100,8 +90,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let session: RealtimeSession | undefined;
 	let recorder: Recorder | undefined;
 	let player: Player | undefined;
-	/** VAD gate for the current session (null when the engine is off). */
-	let gate: SpeechGate | undefined;
+	/** VAD pipeline for the current session (pass-through when the engine is off). */
+	let pipeline: VadPipeline | undefined;
 	/** Label for `/stt-live status`: `<engine> · <wasm status>`. */
 	let vadLabel = "server";
 	let echoAudio: EchoAudio | undefined;
@@ -207,8 +197,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		recorder = undefined;
 		player?.dispose();
 		player = undefined;
-		gate?.dispose();
-		gate = undefined;
+		pipeline?.dispose();
+		pipeline = undefined;
 		vadLabel = "server";
 		const oldEcho = echoAudio;
 		echoAudio = undefined;
@@ -235,7 +225,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// Mute only affects capture: playback of the reply continues.
 		recorder?.setMuted(muted);
 		// Drop the pre-mute pre-roll so audio does not leak after unmute (R6).
-		gate?.reset();
+		pipeline?.reset();
 		micSum = 0;
 		micCount = 0;
 		micLast = 0;
@@ -283,7 +273,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		micLast = 0;
 		micLastAt = 0;
 		playhead = 0;
-		gate = undefined;
+		pipeline = undefined;
 		vadLabel = "server";
 
 		if (ctx.mode === "tui") {
@@ -347,33 +337,19 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			player = deps.createPlayer(routes.playback, (error) => {
 				if (session === current) teardown(`player: ${error.message}`, ctx);
 			});
-			// VAD gate: decides the turn boundary. Engine off => null scorer (pass-through).
-			const scorer = await deps.createScorer(settings.vad.engine, settings.vad.mode, (message) => {
+			// VAD pipeline: pre-VAD stages (none for now), then the speech gate.
+			// Engine "server" is a pass-through (no scorer, no events).
+			pipeline = await createVadPipeline(settings.vad, [], deps, (message) => {
 				if (session === current) ctx.ui.notify(message, "warning");
 			});
 			if (session !== current) return;
-			gate = deps.createGate({
-				scorer,
-				onsetMs: settings.vad.onsetMs,
-				hangoverMs: settings.vad.hangoverMs,
-				prefillMs: settings.vad.prefillMs,
-				onWarn: (message) => {
-					if (session === current) ctx.ui.notify(message, "warning");
-				},
-			});
-			vadLabel = scorer
-				? `${settings.vad.engine} · ${scorer.kind === "fvad" ? "wasm" : "rms"}`
-				: "server";
+			vadLabel = pipeline.label;
 			recorder = deps.createRecorder({
 				onFrame: (frame) => {
-					if (session !== current) return;
-					if (gate) {
-						const { frames, events } = gate.push(frame);
-						for (const f of frames) current.appendAudio(f);
-						for (const e of events) onGateEvent(e, current, ctx);
-					} else {
-						current.appendAudio(frame);
-					}
+					if (session !== current || !pipeline) return;
+					const { frames, events } = pipeline.push(frame);
+					for (const f of frames) current.appendAudio(f);
+					for (const e of events) onGateEvent(e, current, ctx);
 					// The meter sees every frame, so the waveform animates during silence.
 					micSum += rmsLevel(frame);
 					micCount++;
@@ -575,7 +551,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 							`credential: ${resolved.apiKey ? `ok (${resolved.source})` : "missing"}`,
 							`base url: ${resolved.baseUrl || "(none)"}`,
 							`transport: ${session?.transport?.impl ?? "-"} · auth: ${session?.transport?.authMode ?? "-"} · protocol: realtime V2`,
-							`vad: ${vadLabel}${gate ? ` · gate: ${gate.phase}` : ""}`,
+							`vad: ${vadLabel}${pipeline ? ` · gate: ${pipeline.phase}` : ""}`,
 							`mode: ${spec.label}`,
 							`output: ${player ? "open" : "closed"} · input: ${recorder ? "open" : "closed"}`,
 						].join("\n"),

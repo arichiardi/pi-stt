@@ -242,7 +242,7 @@ src/
 - [x] commit: docs/plan-refactor.md
 - [x] phase 1: `src/modes.ts` mode table; index reads the spec
 - [x] phase 2: `src/ui/` extraction (phases table, widget, status, renderers, wave)
-- [ ] phase 3: `src/audio/pipeline.ts` (pre-VAD stage chain + scorer registry)
+- [x] phase 3: `src/audio/pipeline.ts` (pre-VAD stage chain + scorer registry)
 - [ ] phase 4: `src/voice/transcript.ts` + `src/voice/delegation.ts`
 - [ ] phase 5: `src/voice/state.ts` reducer
 - [ ] phase 6: `src/voice/commands.ts` from the mode table
