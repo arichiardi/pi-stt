@@ -132,6 +132,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let micLastAt = 0;
 	/** Last VAD gate phase, to log transitions (silent/speaking). */
 	let lastVadPhase: GatePhase = "silent";
+	/** Per-session log flags: first frame + a 1 s mic heartbeat. */
+	let firstFrameLogged = false;
+	let lastHeartbeatAt = 0;
 	/** Time (ms epoch) when the already queued audio finishes playing. */
 	let playhead = 0;
 	let speakingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -300,6 +303,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		pipeline = undefined;
 		vadLabel = "server";
 		lastVadPhase = "silent";
+		firstFrameLogged = false;
+		lastHeartbeatAt = Date.now();
 		log(
 			`start mode=${spec.id} provider=${providerName} model=${settings.model} vad=${settings.vad.engine} muted=${muted}`,
 		);
@@ -380,7 +385,14 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					for (const f of frames) current.appendAudio(f);
 					for (const e of events) onGateEvent(e, current, ctx);
 					const level = rmsLevel(frame);
-					if (micCount === 0) log(`first mic frame level=${level.toFixed(4)}`);
+					if (!firstFrameLogged) {
+						firstFrameLogged = true;
+						log(`first mic frame level=${level.toFixed(4)}`);
+					}
+					if (Date.now() - lastHeartbeatAt >= 1000) {
+						lastHeartbeatAt = Date.now();
+						log(`mic heartbeat level=${level.toFixed(4)} phase=${pipeline.phase} frames=${frames.length}`);
+					}
 					if (pipeline.phase !== lastVadPhase) {
 						log(`vad ${lastVadPhase}->${pipeline.phase} level=${level.toFixed(4)}`);
 						lastVadPhase = pipeline.phase;
