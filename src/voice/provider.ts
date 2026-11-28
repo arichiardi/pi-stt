@@ -71,18 +71,11 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 }
 
 /**
- * One-line start notification: mode, model (caps), behavior clause, keys.
+ * One-line start notification: mode, model (caps), input contract, keys.
  */
 export function startNote(spec: VoiceModeSpec, caps: ProviderCaps): string {
 	const who = caps.model ? `${caps.model} (${capsLabel(caps)})` : capsLabel(caps);
 	const mode = spec.experimental ? `${spec.id} (experimental)` : spec.id;
-	const clause =
-		spec.id === "dictate"
-			? "words go to the editor; ENTER sends"
-			: spec.id === "debug"
-				? "transcript only"
-				: caps.kind === "transcription"
-					? "your phrases trigger the agent"
-					: "the model answers";
-	return `${mode} · ${who} - ${clause}. f9 mute, /stt-live stop`;
+	const clause = spec.id === "dictate" ? "ENTER to send" : spec.id === "debug" ? "transcript only" : "no ENTER";
+	return `${mode} · ${who} - ${clause}. f9 mute`;
 }

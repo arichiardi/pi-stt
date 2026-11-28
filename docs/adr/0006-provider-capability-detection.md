@@ -47,7 +47,7 @@ behavior on it:
     (the model has no tools).
 - **UI.** The detected class is shown in the start notification and in
   `/stt-live status`, e.g.
-  `unattended · voxtral-mini (transcription only) - your phrases trigger the agent`.
+  `unattended (experimental) · voxtral-mini (transcription only) - no ENTER`.
   The start text is trimmed to one line: mode, model (caps), behavior
   clause, keys.
 
