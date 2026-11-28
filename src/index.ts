@@ -46,10 +46,10 @@ import type { VoiceViewState } from "./ui/phases.ts";
 import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
 import { DelegationController } from "./voice/delegation.ts";
 import { nextView, type ViewEvent } from "./voice/state.ts";
+import { STT_COMMAND, completeActions, commandDescription, isModeAction, usageHint } from "./voice/commands.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
-	VOICE_MODE_IDS,
 	buildModeInstructions,
 	defaultBasePrompt,
 	type VoiceMode,
@@ -462,20 +462,24 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 	// ------------------------------------------------------------------ commands
 
-	pi.registerCommand("stt-live", {
-		description:
-			"Real-time voice (start/dictate | unattended experimental | debug test link | stop | mute | status)",
-		getArgumentCompletions: (prefix) =>
-			["start", ...VOICE_MODE_IDS, "stop", "mute", "unmute", "status"]
-				.filter((option) => option.startsWith(prefix))
-				.map((option) => ({ value: option, label: option })),
+	pi.registerCommand(STT_COMMAND, {
+		description: commandDescription(),
+		getArgumentCompletions: completeActions,
 		handler: async (args, ctx) => {
 			const action = (args || "").trim().toLowerCase();
-			switch (action) {
-				case "":
-				case "start":
-					await start(ctx);
+			if (action === "" || action === "start") {
+				await start(ctx);
+				return;
+			}
+			if (isModeAction(action)) {
+				if (active()) {
+					ctx.ui.notify(`stop the current session first (/stt-live stop), then /stt-live ${action}`, "warning");
 					return;
+				}
+				await start(ctx, { mode: action });
+				return;
+			}
+			switch (action) {
 				case "stop":
 					if (!active()) {
 						await echoCleanup.flush().catch(() => ctx.ui.notify("failed to release AEC module", "warning"));
@@ -492,15 +496,6 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 						return;
 					}
 					if ((action === "mute") !== muted) toggleMute(ctx);
-					return;
-				case "dictate":
-				case "unattended":
-				case "debug":
-					if (active()) {
-						ctx.ui.notify(`stop the current session first (/stt-live stop), then /stt-live ${action}`, "warning");
-						return;
-					}
-					await start(ctx, { mode: action as VoiceMode });
 					return;
 				case "status": {
 				const resolved = resolveProvider(providerName);
@@ -523,10 +518,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					return;
 				}
 				default:
-					ctx.ui.notify(
-						`/stt-live ${action}: use start, ${VOICE_MODE_IDS.join(", ")}, stop, mute, unmute, or status (see /stt-settings)`,
-						"warning",
-					);
+					ctx.ui.notify(usageHint(action), "warning");
 			}
 		},
 	});

@@ -206,3 +206,38 @@ test("view reducer: stop goes to the resting phase", () => {
 	assert.deepEqual(reduce(talking, false, false, { type: "stop" }), { phase: "listening", speaking: true });
 	assert.deepEqual(reduce(talking, true, false, { type: "stop" }), { phase: "muted", speaking: true });
 });
+
+// ---------------------------------------------------------------- commands
+
+import {
+	STT_COMMAND,
+	STT_COMMAND_ACTIONS,
+	completeActions,
+	commandDescription,
+	isModeAction,
+	usageHint,
+} from "../src/voice/commands.ts";
+
+test("command metadata derives from the mode table", () => {
+	assert.equal(STT_COMMAND, "stt-live");
+	assert.deepEqual([...STT_COMMAND_ACTIONS], ["start", "dictate", "unattended", "debug", "stop", "mute", "unmute", "status"]);
+	assert.equal(
+		commandDescription(),
+		"Real-time voice (start/dictate | unattended experimental | debug test link | stop | mute | unmute | status)",
+	);
+	assert.ok(isModeAction("dictate"));
+	assert.ok(isModeAction("unattended"));
+	assert.ok(isModeAction("debug"));
+	assert.equal(isModeAction("start"), false);
+	assert.equal(isModeAction("bogus"), false);
+	assert.deepEqual(completeActions("st"), [
+		{ value: "start", label: "start" },
+		{ value: "stop", label: "stop" },
+		{ value: "status", label: "status" },
+	]);
+	assert.deepEqual(completeActions("d"), [{ value: "dictate", label: "dictate" }, { value: "debug", label: "debug" }]);
+	assert.equal(
+		usageHint("nope"),
+		"/stt-live nope: use start, dictate, unattended, debug, stop, mute, unmute, or status (see /stt-settings)",
+	);
+});

@@ -29,6 +29,8 @@ export interface VoiceModeSpec {
 	id: VoiceMode;
 	/** Label for `/stt-live status`. */
 	label: string;
+	/** Segment in the `/stt-live` command description. */
+	commandHint: string;
 	experimental?: boolean;
 	/** Start notification. */
 	startedNote: string;
@@ -62,6 +64,7 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	dictate: {
 		id: "dictate",
 		label: "dictate",
+		commandHint: "start/dictate",
 		startedNote: "Dictation started: your words appear in the editor; press ENTER to send.",
 		sessionUpdate: { outputModalities: ["text"], withTools: false, createResponse: false },
 		clientCommitResponse: false,
@@ -75,6 +78,7 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	unattended: {
 		id: "unattended",
 		label: "unattended (experimental)",
+		commandHint: "unattended experimental",
 		experimental: true,
 		startedNote:
 			"Voice session started (unattended, experimental: your words reach the agent automatically, no ENTER).",
@@ -90,6 +94,7 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	debug: {
 		id: "debug",
 		label: "debug",
+		commandHint: "debug test link",
 		startedNote: "Voice test session started (debug: your transcript prints, nothing reaches the pi session).",
 		sessionUpdate: { withTools: false },
 		clientCommitResponse: true,
