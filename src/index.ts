@@ -35,8 +35,9 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { SelectList } from "@earendil-works/pi-tui";
 import type { ChildProcess } from "node:child_process";
 import { BYTES_PER_SAMPLE, Player, Recorder, rmsLevel } from "./audio.ts";
-import type { GateEvent } from "./audio/vad.ts";
+import type { GateEvent, GatePhase } from "./audio/vad.ts";
 import { createVadPipeline, defaultScorerDeps, type ScorerDeps, type VadPipeline } from "./audio/pipeline.ts";
+import { log } from "./log.ts";
 import { ensurePreview, playPreviewFile } from "./previews.ts";
 import { openEchoAudio, EchoCleanup, type EchoAudio } from "./echo.ts";
 import {
@@ -129,6 +130,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let micCount = 0;
 	let micLast = 0;
 	let micLastAt = 0;
+	/** Last VAD gate phase, to log transitions (silent/speaking). */
+	let lastVadPhase: GatePhase = "silent";
 	/** Time (ms epoch) when the already queued audio finishes playing. */
 	let playhead = 0;
 	let speakingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -203,12 +206,16 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					{ customType: VOICE_SPEECH_MESSAGE, content, display: true },
 					agentRunning ? { deliverAs: "nextTurn" } : undefined,
 				),
-			setEditorText: (text) => ctx.ui.setEditorText(text),
+			setEditorText: (text) => {
+				log(`editor setEditorText len=${text.length}`);
+				ctx.ui.setEditorText(text);
+			},
 			getEditorText: () => ctx.ui.getEditorText?.(),
 		});
 	}
 
 	function teardown(reason: string | undefined, ctx: ExtensionContext) {
+		log(`teardown reason=${reason ?? "stop"}`);
 		session?.close();
 		session = undefined;
 		spec = VOICE_MODES[DEFAULT_VOICE_MODE];
@@ -292,6 +299,10 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		playhead = 0;
 		pipeline = undefined;
 		vadLabel = "server";
+		lastVadPhase = "silent";
+		log(
+			`start mode=${spec.id} provider=${providerName} model=${settings.model} vad=${settings.vad.engine} muted=${muted}`,
+		);
 
 		if (ctx.mode === "tui") {
 			ctx.ui.setWidget(WIDGET_KEY, createVoiceWidget(() => ({ ...view, takeMicLevel })), {
@@ -342,6 +353,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		}
 		// /stt-live stop (or a failure) during connect already ended this session.
 		if (session !== current) return;
+		log(`connected transport=${current.transport?.impl ?? "?"} (${current.transport?.authMode ?? "?"})`);
 
 		try {
 			const routes = await deps.openEcho();
@@ -367,8 +379,14 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					const { frames, events } = pipeline.push(frame);
 					for (const f of frames) current.appendAudio(f);
 					for (const e of events) onGateEvent(e, current, ctx);
+					const level = rmsLevel(frame);
+					if (micCount === 0) log(`first mic frame level=${level.toFixed(4)}`);
+					if (pipeline.phase !== lastVadPhase) {
+						log(`vad ${lastVadPhase}->${pipeline.phase} level=${level.toFixed(4)}`);
+						lastVadPhase = pipeline.phase;
+					}
 					// The meter sees every frame, so the waveform animates during silence.
-					micSum += rmsLevel(frame);
+					micSum += level;
 					micCount++;
 					micLastAt = Date.now();
 				},
@@ -379,6 +397,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			});
 			recorder.setMuted(muted);
 			recorder.start(routes.capture);
+			log(`recorder started vad=${vadLabel}`);
 		} catch (error) {
 			if (session !== current) return;
 			teardown(`failed to start audio: ${(error as Error).message}`, ctx);
@@ -400,6 +419,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	 * send `speech_started`; the gate does local barge-in and commits at the end.
 	 */
 	function onGateEvent(event: GateEvent, current: RealtimeSession, ctx: ExtensionContext) {
+		log(`gate event=${event.type}`);
 		if (event.type === "speechStarted") {
 			if (speakingTimer) clearTimeout(speakingTimer);
 			speakingTimer = undefined;
@@ -407,6 +427,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			if (!muted) player?.stop();
 			dispatch({ type: "interrupt" });
 		} else {
+			log("gate commit -> commitAndRespond");
 			current.commitAndRespond();
 		}
 		setStatus(ctx);
@@ -443,11 +464,15 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				break;
 
 			case "user_transcript":
+				log(`transcript user="${event.text}"`);
 				recordTranscript("user", event.text, ctx);
 				break;
 
 			case "assistant_transcript":
-				if (event.final) recordTranscript("agent", event.text, ctx);
+				if (event.final) {
+					log(`transcript agent="${event.text}"`);
+					recordTranscript("agent", event.text, ctx);
+				}
 				break;
 
 			case "background_agent":
@@ -465,6 +490,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				break;
 
 			case "error": {
+				log(`error="${event.message}" dialect=${event.dialectHint ? "yes" : "no"}`);
 				const hint = event.dialectHint ? " — payload rejected by the API; check session format" : "";
 				ctx.ui.notify(`voice: ${event.message}${hint}`, "error");
 				break;
