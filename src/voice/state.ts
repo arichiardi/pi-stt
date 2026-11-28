@@ -36,14 +36,17 @@ export type ViewEvent =
  *   `listening`: mute only affects capture, and the reply stops playing.
  * - `speechStopped` (server VAD) does not touch `speaking`: the client keeps
  *   tracking its own playback.
+ * - `stop` goes to `stopping` and clears `speaking`: the session is over and
+ *   the mic is closed; it never "listens" while stopped.
  */
 export function nextView(view: VoiceViewState, input: ViewInput, event: ViewEvent): VoiceViewState {
 	switch (event.type) {
 		case "start":
 			return { phase: "starting", speaking: false };
 		case "ready":
-		case "stop":
 			return { ...view, phase: input.muted ? "muted" : "listening" };
+		case "stop":
+			return { phase: "stopping", speaking: false };
 		case "speak":
 			return { phase: "speaking", speaking: true };
 		case "spoken":

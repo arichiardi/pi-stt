@@ -202,9 +202,10 @@ test("view reducer: mute and unmute", () => {
 	assert.deepEqual(reduce(idle, false, false, { type: "unmute" }), { phase: "listening", speaking: false });
 });
 
-test("view reducer: stop goes to the resting phase", () => {
-	assert.deepEqual(reduce(talking, false, false, { type: "stop" }), { phase: "listening", speaking: true });
-	assert.deepEqual(reduce(talking, true, false, { type: "stop" }), { phase: "muted", speaking: true });
+test("view reducer: stop ends listening", () => {
+	assert.deepEqual(reduce(talking, false, false, { type: "stop" }), { phase: "stopping", speaking: false });
+	assert.deepEqual(reduce(talking, true, true, { type: "stop" }), { phase: "stopping", speaking: false });
+	assert.deepEqual(reduce(idle, false, false, { type: "stop" }), { phase: "stopping", speaking: false });
 });
 
 // ---------------------------------------------------------------- commands
