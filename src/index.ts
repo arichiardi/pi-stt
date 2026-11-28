@@ -66,6 +66,7 @@ import { statusText } from "./ui/status.ts";
 import { TRANSCRIPT_ENTRY, VOICE_SPEECH_MESSAGE, registerVoiceRenderers } from "./ui/render.ts";
 import type { VoiceViewState } from "./ui/phases.ts";
 import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
+import { capsLabel, parseProviderCaps, resolveModeSpec, startNote, type ProviderCaps } from "./voice/provider.ts";
 import { DelegationController } from "./voice/delegation.ts";
 import { nextView, type ViewEvent } from "./voice/state.ts";
 import { STT_COMMAND, completeActions, commandDescription, isModeAction, usageHint } from "./voice/commands.ts";
@@ -121,6 +122,8 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	let muted = false;
 	/** Active mode spec (dictate / unattended / debug). */
 	let spec: VoiceModeSpec = VOICE_MODES[DEFAULT_VOICE_MODE];
+	/** Provider caps detected from the session echo (ADR 0006). */
+	let providerCaps: ProviderCaps | undefined;
 	/** A pi run is in progress (agent_start → agent_end). */
 	let agentRunning = false;
 	let view: VoiceViewState = { phase: "listening", speaking: false };
@@ -209,6 +212,16 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					{ customType: VOICE_SPEECH_MESSAGE, content, display: true },
 					agentRunning ? { deliverAs: "nextTurn" } : undefined,
 				),
+			sendTurn: (content) => {
+				log(`turn len=${content.length} busy=${agentRunning}`);
+				if (agentRunning) {
+					// The agent is mid-turn: the phrase steers it.
+					pi.sendMessage({ customType: VOICE_SPEECH_MESSAGE, content, display: true }, { deliverAs: "steer" });
+				} else {
+					// Idle: the phrase starts a turn (hands-free ENTER).
+					pi.sendMessage({ customType: VOICE_SPEECH_MESSAGE, content, display: true }, { triggerTurn: true });
+				}
+			},
 			setEditorText: (text) => {
 				log(`editor setEditorText len=${text.length}`);
 				ctx.ui.setEditorText(text);
@@ -222,6 +235,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		session?.close();
 		session = undefined;
 		spec = VOICE_MODES[DEFAULT_VOICE_MODE];
+		providerCaps = undefined;
 		recorder?.stop();
 		recorder = undefined;
 		player?.dispose();
@@ -360,6 +374,15 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		if (session !== current) return;
 		log(`connected transport=${current.transport?.impl ?? "?"} (${current.transport?.authMode ?? "?"})`);
 
+		// Provider caps from the session echo (ADR 0006): an ASR-only model
+		// cannot respond, so the resolved spec never requests a response and
+		// routes the unattended transcript as an agent turn.
+		const caps = parseProviderCaps(current.sessionInfo);
+		providerCaps = caps;
+		spec = resolveModeSpec(spec, caps);
+		current.setCommitResponse(spec.clientCommitResponse);
+		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} model=${caps.model || "(none)"}`);
+
 		try {
 			const routes = await deps.openEcho();
 			if (session !== current) {
@@ -418,7 +441,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 
 		dispatch({ type: "ready" });
 		setStatus(ctx);
-		ctx.ui.notify(`${spec.startedNote} f9 mute, /stt-live stop to end.`, "info");
+		ctx.ui.notify(startNote(spec, caps), "info");
 	}
 
 	function speak() {
@@ -570,6 +593,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 							`transport: ${session?.transport?.impl ?? "-"} · auth: ${session?.transport?.authMode ?? "-"} · protocol: realtime V2`,
 							`vad: ${vadLabel}${pipeline ? ` · gate: ${pipeline.phase}` : ""}`,
 							`mode: ${spec.label}`,
+					`caps: ${providerCaps ? capsLabel(providerCaps) : "-"}`,
 							`output: ${player ? "open" : "closed"} · input: ${recorder ? "open" : "closed"}`,
 						].join("\n"),
 						"info",

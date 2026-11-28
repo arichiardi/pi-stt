@@ -7,9 +7,10 @@
  * - `dictate` (default): voice typing. The user transcript is appended to the
  *   editor; ENTER submits it as a normal turn. The voice model is a silent
  *   listener (no tools, no audio, no response).
- * - `unattended` (experimental): transcripts append to the session as visible
- *   messages (no turn), so the agent evaluates them in the model context; the
- *   voice model keeps the backend prompt and can delegate work.
+ * - `unattended` (experimental): the user transcript reaches the pi agent
+ *   without ENTER (as a turn on ASR-only providers, as a visible session
+ *   message on conversation providers); the voice model keeps the backend
+ *   prompt and can delegate work.
  * - `debug`: test the voice link. The user transcript prints as a mic line in
  *   the console; nothing reaches the pi session.
  */
@@ -23,7 +24,7 @@ export const VOICE_MODE_IDS: readonly VoiceMode[] = ["dictate", "unattended", "d
 export const DEFAULT_VOICE_MODE: VoiceMode = "dictate";
 
 /** Where a consolidated transcript goes. */
-export type TranscriptTarget = "editor" | "session" | "entry" | "none";
+export type TranscriptTarget = "editor" | "session" | "turn" | "entry" | "none";
 
 export interface VoiceModeSpec {
 	id: VoiceMode;
@@ -32,8 +33,6 @@ export interface VoiceModeSpec {
 	/** Segment in the `/stt-live` command description. */
 	commandHint: string;
 	experimental?: boolean;
-	/** Start notification. */
-	startedNote: string;
 	/** Realtime session shape (passed to `buildSessionUpdate`). */
 	sessionUpdate: SessionUpdateOptions;
 	/** The client VAD requests a spoken response on commit. */
@@ -65,7 +64,6 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 		id: "dictate",
 		label: "dictate",
 		commandHint: "start/dictate",
-		startedNote: "Dictation started: your words appear in the editor; press ENTER to send.",
 		sessionUpdate: { outputModalities: ["text"], withTools: false, createResponse: false },
 		clientCommitResponse: false,
 		startupContext: false,
@@ -80,8 +78,6 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 		label: "unattended (experimental)",
 		commandHint: "unattended experimental",
 		experimental: true,
-		startedNote:
-			"Voice session started (unattended, experimental: your words reach the agent automatically, no ENTER).",
 		sessionUpdate: {},
 		clientCommitResponse: true,
 		startupContext: true,
@@ -95,7 +91,6 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 		id: "debug",
 		label: "debug",
 		commandHint: "debug test link",
-		startedNote: "Voice test session started (debug: your transcript prints, nothing reaches the pi session).",
 		sessionUpdate: { withTools: false },
 		clientCommitResponse: true,
 		startupContext: false,

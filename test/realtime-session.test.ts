@@ -290,3 +290,25 @@ test("commitAndRespond com commitResponse=false envia so o commit", async () => 
 	const sent = transport.sent.slice(before).map((s) => JSON.parse(s));
 	assert.deepEqual(sent, [{ type: "input_audio_buffer.commit" }]);
 });
+
+test("setCommitResponse(false) remove o response.create do commitAndRespond", async () => {
+	const { transport, session } = await readySession();
+	session.setCommitResponse(false);
+	const before = transport.sent.length;
+	session.commitAndRespond();
+	const sent = transport.sent.slice(before).map((s) => JSON.parse(s));
+	assert.deepEqual(sent, [{ type: "input_audio_buffer.commit" }]);
+});
+
+test("sessionInfo expoe o payload do ultimo eco de sessao", async () => {
+	const transport = fakeTransport();
+	const { session } = makeSession(transport);
+	const connecting = session.connect();
+	await tick();
+	transport.open();
+	assert.equal(session.sessionInfo, undefined, "nada antes do eco");
+	transport.message({ type: "session.created", session: { type: "transcription", model: "voxtral-mini" } });
+	transport.message({ type: "session.updated", session: { type: "transcription", model: "voxtral-mini", tools: [] } });
+	await connecting;
+	assert.deepEqual(session.sessionInfo, { type: "transcription", model: "voxtral-mini", tools: [] });
+});

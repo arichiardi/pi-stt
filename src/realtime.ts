@@ -228,16 +228,26 @@ export class RealtimeSession {
 	private responseActive = false;
 	/** A `response.create` was requested while a response was active (queue of 1). */
 	private createPending = false;
+	/** Last `session` echo payload (`session.created` / `session.updated`). */
+	private lastSession: unknown;
+	/** `commitAndRespond` requests a response. Set from the provider caps after connect. */
+	private commitResponse: boolean;
 	/** Output audio of the current response, to truncate on barge-in. */
 	private outputAudio: { itemId: string; audioEndMs: number } | undefined;
 	private readonly options: RealtimeSessionOptions;
 
 	constructor(options: RealtimeSessionOptions) {
 		this.options = options;
+		this.commitResponse = options.settings.vad?.commitResponse ?? false;
 	}
 
 	get transport(): TransportInfo | undefined {
 		return this.socket?.transport;
+	}
+
+	/** Last session echo payload, to read the provider class (ADR 0006). */
+	get sessionInfo(): unknown {
+		return this.lastSession;
 	}
 
 	/** Resolves only when `session.updated` arrives. Rejects on error, close, or timeout. */
@@ -298,6 +308,10 @@ export class RealtimeSession {
 			return;
 		}
 		const type = (parsed as { type?: unknown } | null)?.type;
+
+		if (type === "session.created" || type === "session.updated") {
+			this.lastSession = (parsed as { session?: unknown } | null)?.session;
+		}
 
 		if (type === "response.created") this.responseActive = true;
 		if (type === "response.done") this.onResponseFinished();
@@ -410,7 +424,16 @@ export class RealtimeSession {
 	 */
 	commitAndRespond(): void {
 		this.commit();
-		if (this.options.settings.vad?.commitResponse) this.createResponse();
+		if (this.commitResponse) this.createResponse();
+	}
+
+	/**
+	 * Enable or disable the response request in `commitAndRespond`.
+	 * Called with the provider caps after connect: a transcription
+	 * session cannot respond (ADR 0006).
+	 */
+	setCommitResponse(on: boolean): void {
+		this.commitResponse = on;
 	}
 
 	/**

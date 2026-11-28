@@ -1,0 +1,114 @@
+/** Provider capability detection and spec resolution (ADR 0006). */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { VOICE_MODES } from "../src/modes.ts";
+import { capsLabel, parseProviderCaps, resolveModeSpec, startNote } from "../src/voice/provider.ts";
+
+test("a transcription session is ASR-only, model under audio.input.transcription", () => {
+	// The gateway's transcription echo has no top-level `model`.
+	const caps = parseProviderCaps({
+		type: "transcription",
+		audio: { input: { format: { type: "audio/pcm", rate: 16000 }, transcription: { model: "voxtral-mini" } } },
+	});
+	assert.deepEqual(caps, { kind: "transcription", speaks: false, tools: false, model: "voxtral-mini" });
+});
+
+test("a realtime session with audio output and tools is a speaking conversation", () => {
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "lfm3-omni",
+		audio: { input: { format: {} }, output: { format: {} } },
+		tools: [{ type: "function", name: "background_agent" }],
+	});
+	assert.deepEqual(caps, { kind: "conversation", speaks: true, tools: true, model: "lfm3-omni" });
+});
+
+test("a realtime session without audio output or tools is a text conversation", () => {
+	const caps = parseProviderCaps({ type: "realtime", model: "m" });
+	assert.deepEqual(caps, { kind: "conversation", speaks: false, tools: false, model: "m" });
+});
+
+test("an empty tools array is no tools", () => {
+	const caps = parseProviderCaps({ type: "realtime", model: "m", tools: [] });
+	assert.equal(caps.tools, false);
+});
+
+test("a gateway that echoes no type field is conversation", () => {
+	const caps = parseProviderCaps({ object: "realtime.session", model: "gpt-realtime" });
+	assert.equal(caps.kind, "conversation");
+	assert.equal(caps.model, "gpt-realtime");
+});
+
+test("junk input falls back to a tool-less conversation", () => {
+	assert.equal(parseProviderCaps(null).kind, "conversation");
+	assert.equal(parseProviderCaps(undefined).tools, false);
+	assert.equal(parseProviderCaps("nope").model, "");
+	assert.equal(parseProviderCaps(42).speaks, false);
+});
+
+test("capsLabel names the three shapes", () => {
+	assert.equal(capsLabel(parseProviderCaps({ type: "transcription" })), "transcription only");
+	assert.equal(capsLabel(parseProviderCaps({ type: "realtime", audio: { output: {} } })), "conversation, speaks");
+	assert.equal(capsLabel(parseProviderCaps({ type: "realtime" })), "conversation, text");
+});
+
+test("resolution: a transcription session never responds and routes unattended as a turn", () => {
+	const caps = parseProviderCaps({ type: "transcription" });
+	const un = resolveModeSpec(VOICE_MODES.unattended, caps);
+	assert.equal(un.clientCommitResponse, false);
+	assert.equal(un.userTranscript, "turn");
+	assert.equal(un.announcePrompts, false);
+	// the mode table stays untouched
+	assert.equal(VOICE_MODES.unattended.clientCommitResponse, true);
+	assert.equal(VOICE_MODES.unattended.userTranscript, "session");
+});
+
+test("resolution: dictate on a transcription session keeps the editor target", () => {
+	const caps = parseProviderCaps({ type: "transcription" });
+	const d = resolveModeSpec(VOICE_MODES.dictate, caps);
+	assert.equal(d.userTranscript, "editor");
+	assert.equal(d.clientCommitResponse, false);
+});
+
+test("resolution: debug on a transcription session keeps the entry target", () => {
+	const caps = parseProviderCaps({ type: "transcription" });
+	const db = resolveModeSpec(VOICE_MODES.debug, caps);
+	assert.equal(db.userTranscript, "entry");
+	assert.equal(db.clientCommitResponse, false);
+});
+
+test("resolution: a conversation spec passes through unchanged", () => {
+	const caps = parseProviderCaps({ type: "realtime" });
+	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps), VOICE_MODES.unattended);
+	assert.equal(resolveModeSpec(VOICE_MODES.dictate, caps), VOICE_MODES.dictate);
+});
+
+test("startNote shows mode, model, caps, and the behavior clause", () => {
+	const asr = parseProviderCaps({ type: "transcription", model: "voxtral-mini" });
+	assert.equal(
+		startNote(VOICE_MODES.unattended, asr),
+		"unattended (experimental) · voxtral-mini (transcription only) - your phrases trigger the agent. f9 mute, /stt-live stop",
+	);
+	const conv = parseProviderCaps({ type: "realtime", model: "lfm3-omni", audio: { output: {} }, tools: [{}] });
+	assert.equal(
+		startNote(VOICE_MODES.unattended, conv),
+		"unattended (experimental) · lfm3-omni (conversation, speaks) - the model answers. f9 mute, /stt-live stop",
+	);
+	assert.equal(
+		startNote(VOICE_MODES.dictate, conv),
+		"dictate · lfm3-omni (conversation, speaks) - words go to the editor; ENTER sends. f9 mute, /stt-live stop",
+	);
+	assert.equal(
+		startNote(VOICE_MODES.debug, asr),
+		"debug · voxtral-mini (transcription only) - transcript only. f9 mute, /stt-live stop",
+	);
+});
+
+test("startNote without a model name shows only the caps", () => {
+	const caps = parseProviderCaps({ type: "realtime" });
+	assert.equal(
+		startNote(VOICE_MODES.dictate, caps),
+		"dictate · conversation, text - words go to the editor; ENTER sends. f9 mute, /stt-live stop",
+	);
+});

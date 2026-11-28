@@ -1,0 +1,88 @@
+/**
+ * Provider capabilities, detected from the gateway's session echo (ADR 0006).
+ *
+ * The `/v1/realtime` gateway routes each connection by model capability:
+ * ASR-only models open a `transcription` session that cannot respond;
+ * conversation models open a `realtime` session with turns and tools.
+ * The server's own `session.created` / `session.updated` echo is the source
+ * of truth, and `connect()` already awaits `session.updated`.
+ */
+
+import type { VoiceModeSpec } from "../modes.ts";
+
+/** The session class the gateway opened for the loaded model. */
+export type ProviderKind = "transcription" | "conversation";
+
+export interface ProviderCaps {
+	kind: ProviderKind;
+	/** The model returns audio (the session has `audio.output`). */
+	speaks: boolean;
+	/** The model can call tools (the session has non-empty `tools`). */
+	tools: boolean;
+	/** Model name from the session echo ("" when the gateway omits it). */
+	model: string;
+}
+
+/**
+ * Parse the provider class from the session echo payload
+ * (`session.created` / `session.updated` -> `session`).
+ * An explicit `type: "transcription"` means ASR-only; anything else
+ * (a `realtime` session, or a gateway that echoes no type) is
+ * conversation.
+ */
+export function parseProviderCaps(session: unknown): ProviderCaps {
+	const s = (typeof session === "object" && session !== null ? session : {}) as Record<string, any>;
+	const kind: ProviderKind = s.type === "transcription" ? "transcription" : "conversation";
+	const hasTools = Array.isArray(s.tools) && s.tools.length > 0;
+	// The transcription echo names the model under audio.input.transcription,
+	// the conversation echo under `model`.
+	const model = s.model ?? s.audio?.input?.transcription?.model;
+	return {
+		kind,
+		speaks: kind === "conversation" && Boolean(s.audio?.output),
+		tools: kind === "conversation" && hasTools,
+		model: typeof model === "string" ? model : "",
+	};
+}
+
+/** Short user-facing label for the detected capabilities. */
+export function capsLabel(caps: ProviderCaps): string {
+	if (caps.kind === "transcription") return "transcription only";
+	return caps.speaks ? "conversation, speaks" : "conversation, text";
+}
+
+/**
+ * Resolve a mode spec against the detected provider class.
+ * A transcription-only model cannot respond or call tools:
+ * - the commit no longer requests a response (the commit itself
+ *   triggers the transcription);
+ * - the unattended user transcript routes to the pi agent as a turn;
+ * - prompts are not announced by voice.
+ * Conversation specs pass through unchanged (same object).
+ */
+export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceModeSpec {
+	if (caps.kind !== "transcription") return spec;
+	return {
+		...spec,
+		clientCommitResponse: false,
+		userTranscript: spec.userTranscript === "session" ? "turn" : spec.userTranscript,
+		announcePrompts: false,
+	};
+}
+
+/**
+ * One-line start notification: mode, model (caps), behavior clause, keys.
+ */
+export function startNote(spec: VoiceModeSpec, caps: ProviderCaps): string {
+	const who = caps.model ? `${caps.model} (${capsLabel(caps)})` : capsLabel(caps);
+	const mode = spec.experimental ? `${spec.id} (experimental)` : spec.id;
+	const clause =
+		spec.id === "dictate"
+			? "words go to the editor; ENTER sends"
+			: spec.id === "debug"
+				? "transcript only"
+				: caps.kind === "transcription"
+					? "your phrases trigger the agent"
+					: "the model answers";
+	return `${mode} · ${who} - ${clause}. f9 mute, /stt-live stop`;
+}

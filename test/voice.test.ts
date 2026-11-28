@@ -8,19 +8,22 @@ import type { SpeechRole, TranscriptSink } from "../src/voice/transcript.ts";
 import { routeTranscript, speechPrefix } from "../src/voice/transcript.ts";
 import { DelegationController } from "../src/voice/delegation.ts";
 import { VOICE_MODES } from "../src/modes.ts";
+import { parseProviderCaps, resolveModeSpec } from "../src/voice/provider.ts";
 import { STEER_ACK } from "../src/delegation.ts";
 
 function makeSink() {
 	const entries: Array<{ role: SpeechRole; text: string }> = [];
 	const messages: string[] = [];
+	const turns: string[] = [];
 	let editor = "";
 	const sink: TranscriptSink = {
 		appendEntry: (data) => entries.push(data),
 		sendMessage: (content) => messages.push(content),
+		sendTurn: (content) => turns.push(content),
 		setEditorText: (text) => (editor = text),
 		getEditorText: () => editor,
 	};
-	return { sink, entries, messages, getEditor: () => editor };
+	return { sink, entries, messages, turns, getEditor: () => editor };
 }
 
 test("dictate: user goes to the editor, agent is dropped", () => {
@@ -52,12 +55,23 @@ test("debug: user becomes a console entry, agent is dropped", () => {
 
 test("empty transcripts are dropped everywhere", () => {
 	for (const spec of Object.values(VOICE_MODES)) {
-		const { sink, entries, messages, getEditor } = makeSink();
+		const { sink, entries, messages, turns, getEditor } = makeSink();
 		routeTranscript("user", "   ", spec, sink);
 		assert.equal(entries.length, 0);
 		assert.equal(messages.length, 0);
+		assert.equal(turns.length, 0);
 		assert.equal(getEditor(), "");
 	}
+});
+
+test("turn target: the transcript goes to sendTurn, not to session messages", () => {
+	const { sink, messages, turns } = makeSink();
+	const spec = resolveModeSpec(VOICE_MODES.unattended, parseProviderCaps({ type: "transcription" }));
+	assert.equal(spec.userTranscript, "turn");
+	routeTranscript("user", "check the tests", spec, sink);
+	routeTranscript("agent", "on it", spec, sink);
+	assert.deepEqual(turns, ["[USER] check the tests"]);
+	assert.deepEqual(messages, ["[VOICE] on it"]);
 });
 
 test("speech prefix per speaker", () => {
