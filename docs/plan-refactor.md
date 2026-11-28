@@ -246,7 +246,7 @@ src/
 - [x] phase 4: `src/voice/transcript.ts` + `src/voice/delegation.ts`
 - [x] phase 5: `src/voice/state.ts` reducer
 - [x] phase 6: `src/voice/commands.ts` from the mode table
-- [ ] phase 7: glue cleanup + ADR 0005
+- [x] phase 7: glue cleanup + ADR 0005
 
 Each phase commits separately with the suite green.
 
@@ -275,3 +275,38 @@ Each phase commits separately with the suite green.
 - **Typecheck:** the project `node_modules` types are stale (37 pre-existing
   errors against the 1.7.0 runtime API). The test suite is the source of truth;
   do not chase those errors during the refactor.
+
+## Outcome (done, ADR 0005)
+
+All seven phases shipped green, one commit each. Final shape:
+
+| module | responsibility |
+|---|---|
+| `src/modes.ts` | `VOICE_MODES` table (`VoiceModeSpec`), instruction builder, `defaultBasePrompt` |
+| `src/ui/phases.ts` | `PHASES` table (label/dot/colors) + `VoiceViewState` |
+| `src/ui/wave.ts` | pure meter/wave math (dB scale, AutoGain, envelope) |
+| `src/ui/widget.ts` | one-line editor widget, driven by `PHASES` |
+| `src/ui/status.ts` | footer status text from `PHASES` |
+| `src/ui/render.ts` | pi renderers (markdown, `[USER]`/`[VOICE]` message, debug mic entry) |
+| `src/audio/pipeline.ts` | `VadPipeline`: ordered pre-VAD stage chain (empty now) + gate; scorer registry |
+| `src/voice/transcript.ts` | `routeTranscript` (target from the spec) |
+| `src/voice/delegation.ts` | `DelegationController` (active-call state machine, injected actions) |
+| `src/voice/state.ts` | `nextView` reducer (phase from events; mute/delegation as inputs) |
+| `src/voice/commands.ts` | `/stt-live` action list, completions, description, usage hint from the table |
+| `src/index.ts` | glue: session lifecycle, audio wiring, pi command/event registration (~820 lines, was 954) |
+
+Notes on the delivery:
+
+- **Debug tools resolved:** `withTools: false` for debug (the open question
+  above). The refusal reply stays as a backstop.
+- **Pre-VAD chain locked:** `VadPipeline.push` runs the stage list, then the
+  gate. Adding noise reduction / volume normalization later is a data change
+  (a `PreVadStage` entry), and the meter can keep seeing raw mic while the
+  gate scores processed audio.
+- **`footer.ts` deleted**; its meter math moved to `ui/wave.ts` and its tests
+  to `test/ui.test.ts` (phase-table and status cases added).
+- **Dead output-bar path removed** (`outSchedule`/`outLevelAt`); the widget
+  only draws the mic wave and `scheduleOutput` just advances the playhead.
+- New unit coverage: `test/modes.test.ts`, `test/pipeline.test.ts`,
+  `test/voice.test.ts` (transcript routing, delegation controller, view
+  reducer, command metadata).

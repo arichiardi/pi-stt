@@ -19,6 +19,14 @@
  *                 /stt-provider - switch the active profile.
  * Shortcut: f9 - mute/unmute the microphone.
  *
+ * This file is the glue: session lifecycle, audio wiring, and pi command /
+ * event registration. The behavior lives in data-driven modules:
+ *   modes.ts        session modes (dictate / unattended / debug) as a table
+ *   ui/             phase table, widget, footer status, pi renderers, wave
+ *   audio/          VAD pipeline (pre-VAD stage chain + gate) and the gate
+ *   voice/          transcript routing, delegation controller, view reducer,
+ *                   /stt-live command metadata
+ *
  * Supports multiple providers: openai, llama.cpp, and any models.json entry
  * that exposes /v1/realtime.
  */
@@ -27,12 +35,25 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { SelectList } from "@earendil-works/pi-tui";
 import type { ChildProcess } from "node:child_process";
 import { BYTES_PER_SAMPLE, Player, Recorder, rmsLevel } from "./audio.ts";
-import { SAMPLE_RATE, type VadMode } from "./config.ts";
 import type { GateEvent } from "./audio/vad.ts";
 import { createVadPipeline, defaultScorerDeps, type ScorerDeps, type VadPipeline } from "./audio/pipeline.ts";
 import { ensurePreview, playPreviewFile } from "./previews.ts";
 import { openEchoAudio, EchoCleanup, type EchoAudio } from "./echo.ts";
-import { VOICES, VAD_ENGINES, VAD_MODES, loadConfig, saveConfig, activeProvider, activeProviderName, resolveProvider, listAvailableProviders, normalizeVadEngine, type SttConfig, type SttEntry } from "./config.ts";
+import {
+	VOICES,
+	VAD_ENGINES,
+	VAD_MODES,
+	loadConfig,
+	saveConfig,
+	activeProvider,
+	activeProviderName,
+	resolveProvider,
+	normalizeVadEngine,
+	SAMPLE_RATE,
+	type SttConfig,
+	type SttEntry,
+	type VadMode,
+} from "./config.ts";
 import {
 	HANDOFF_COMPLETE_ACK,
 	finalAnswerText,
