@@ -78,7 +78,7 @@ test("content row plus a blank gap row: dot, phase and bars", () => {
 		const rows = widget.render(80);
 		assert.equal(rows.length, 2);
 		assert.equal(rows[1], "", "gap from the editor's Working line");
-		assert.match(rows[0], /● listening  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
+		assert.match(rows[0], /^● listening  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
 	} finally { widget.dispose(); }
 });
 

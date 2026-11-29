@@ -1,6 +1,6 @@
 /**
  * One-line voice status widget above the editor:
- *   ● listening  ▁ ▂ ▄ ▆ █ ▅ ▃ ▂ ▁ ▁
+ * ● listening  ▁ ▂ ▄ ▆ █ ▅ ▃ ▂ ▁ ▁
  * (plus a trailing blank line, to keep a gap from the editor's Working line)
  *
  * Animated: a 30 ms timer reads the mic level, feeds the wave history, and
@@ -59,7 +59,7 @@ class VoiceWidget implements Component {
 		const label = theme.fg(p.labelColor, p.label);
 		const bars = wave(state.phase === "muted" ? [] : this.micHistory, BARS).split("").join(" ");
 		// Trailing blank line: the editor's Working line sits right below the widget.
-		return [truncateToWidth(`  ${dot} ${label}  ${theme.fg(p.barColor, bars)}`, width), ""];
+		return [truncateToWidth(`${dot} ${label}  ${theme.fg(p.barColor, bars)}`, width), ""];
 	}
 }
 
