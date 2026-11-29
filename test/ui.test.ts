@@ -70,13 +70,14 @@ test("single row stays whole within the available width", () => {
 	} finally { widget.dispose(); }
 });
 
-test("one row: dot, phase and bars; visible floor on silence", () => {
+test("content row plus a blank gap row: dot, phase and bars", () => {
 	const widget = createVoiceWidget(() => ({ phase: "listening", speaking: false }))(
 		{ requestRender() {} }, { fg: (_color, text) => text },
 	);
 	try {
 		const rows = widget.render(80);
-		assert.equal(rows.length, 1);
+		assert.equal(rows.length, 2);
+		assert.equal(rows[1], "", "gap from the editor's Working line");
 		assert.match(rows[0], /● listening  ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁ ▁/);
 	} finally { widget.dispose(); }
 });
