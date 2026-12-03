@@ -67,5 +67,6 @@ as drive-by changes.
   lifecycle, VAD heartbeat (`level/floor/gate`), and socket events to
   `<tmpdir>/ar-llm/pi-stt.log`. The log is file-only; console output
   corrupts the pi TUI.
-- `git commit` style follows the log: `Feat:`, `Fix:`, `Test:`, `Docs:`,
-  `Tweak:` + imperative subject.
+- `git commit` style: imperative subject, capitalized, no type
+  prefix, no trailing punctuation, max 50 chars. The body (72-char
+  wrap) explains why the change was made, not which files changed.
