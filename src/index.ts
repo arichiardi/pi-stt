@@ -425,7 +425,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					}
 					if (Date.now() - lastHeartbeatAt >= 1000) {
 						lastHeartbeatAt = Date.now();
-						log(`mic heartbeat level=${level.toFixed(4)} phase=${pipeline.phase} frames=${frames.length}`);
+						log(
+							`mic heartbeat level=${level.toFixed(6)} floor=${pipeline.noiseFloor.toFixed(6)} gate=${pipeline.gateLevel.toFixed(6)} phase=${pipeline.phase} frames=${frames.length}`,
+						);
 					}
 					if (pipeline.phase !== lastVadPhase) {
 						log(`vad ${lastVadPhase}->${pipeline.phase} level=${level.toFixed(4)}`);

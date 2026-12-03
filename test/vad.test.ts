@@ -257,3 +257,99 @@ test("remostador preserva um sinal constante (nivel medio)", () => {
 	const out = resample(frame);
 	for (let i = 0; i < out.length / 2; i++) assert.equal(out.readInt16LE(i * 2), 1000);
 });
+
+// Noise-gate tests. `toneFrame(0.0005)` is the noise bed (RMS ~3.4e-4, above the
+// gate epsilon so the gate is active); `toneFrame(0.5)` is real speech (RMS ~0.35).
+// The scorer is scripted all-true in the noise cases: the worst case where the
+// engine mislabels the noise bed as speech and only the level gate can stop it.
+
+const noiseFrame = () => toneFrame(0.0005);
+const speechFrame = () => toneFrame(0.5);
+
+test("noise gate: sustained noise stops opening turns once the floor is learned", () => {
+	// The scorer flickers (3 voiced, 1 silent per 4 frames) so the non-speech
+	// frames teach the floor while the noise level stays constant.
+	const labels: boolean[] = [];
+	for (let i = 0; i < 400; i++) labels.push(i % 4 !== 3);
+	const gate = new SpeechGate({ scorer: scriptedScorer(labels), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	let lastStart = -1;
+	let startedAfterCalibration = 0;
+	for (let i = 0; i < 400; i++) {
+		const result = gate.push(noiseFrame());
+		for (const e of result.events) {
+			if (e.type === "speechStarted") {
+				lastStart = i;
+				if (i >= 100) startedAfterCalibration++;
+			}
+		}
+	}
+	assert.ok(lastStart >= 0, "the gate is off during calibration, so noise can open a turn there");
+	assert.ok(lastStart < 100, "every turn opens while the floor is still calibrating");
+	assert.equal(startedAfterCalibration, 0, "once the floor is learned, noise no longer opens turns");
+});
+
+test("noise gate: a session that starts with speech is not gated out after calibration", () => {
+	// All frames are speech from frame 0: nothing may teach the floor, so the
+	// gate must stay off and the turn must survive past the calibration window.
+	const gate = new SpeechGate({ scorer: scriptedScorer([...Array(300).fill(true)]), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	let started = 0;
+	let ended = 0;
+	for (let i = 0; i < 300; i++) {
+		const result = gate.push(speechFrame());
+		for (const e of result.events) {
+			if (e.type === "speechStarted") started++;
+			if (e.type === "speechEnded") ended++;
+		}
+	}
+	assert.equal(started, 1);
+	assert.equal(ended, 0, "no early close at the end of calibration");
+	assert.equal(gate.noiseFloor, 0, "speech frames never teach the floor");
+});
+
+test("noise gate: reset clears the floor state", () => {
+	const labels: boolean[] = [...Array(150).fill(false), ...Array(10).fill(true)];
+	const gate = new SpeechGate({ scorer: scriptedScorer(labels), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	for (let i = 0; i < 160; i++) gate.push(i < 150 ? noiseFrame() : speechFrame());
+	assert.ok(gate.noiseFloor > 0, "the floor was learned");
+	assert.ok(gate.gateLevel > 0, "the gate is active");
+	gate.reset();
+	assert.equal(gate.noiseFloor, 0);
+	assert.equal(gate.gateLevel, 0);
+	assert.equal(gate.phase, "silent");
+});
+
+test("noise gate: trailing noise does not extend the hangover", () => {
+	// 150 noise frames learn the floor, 10 real-speech frames open a turn, then
+	// 400 noise frames the scorer keeps mislabeling as speech.
+	const labels: boolean[] = [...Array(150).fill(false), ...Array(410).fill(true)];
+	const gate = new SpeechGate({ scorer: scriptedScorer(labels), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	let ended = -1;
+	let started = 0;
+	for (let i = 0; i < 560; i++) {
+		const frame = i < 150 ? noiseFrame() : i < 160 ? speechFrame() : noiseFrame();
+		const result = gate.push(frame);
+		for (const e of result.events) {
+			if (e.type === "speechStarted") started++;
+			if (e.type === "speechEnded" && ended === -1) ended = i;
+		}
+	}
+	assert.equal(started, 1);
+	assert.ok(ended >= 160 && ended < 175, `turn ends ~1 hangover after the last speech frame (got ${ended})`);
+});
+
+test("noise gate: real speech above the floor still opens a turn", () => {
+	const labels: boolean[] = [...Array(120).fill(false), ...Array(5).fill(true), ...Array(20).fill(false)];
+	const gate = new SpeechGate({ scorer: scriptedScorer(labels), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	let started = 0;
+	let ended = 0;
+	for (let i = 0; i < 145; i++) {
+		const frame = i < 120 || i >= 125 ? noiseFrame() : speechFrame();
+		const result = gate.push(frame);
+		for (const e of result.events) {
+			if (e.type === "speechStarted") started++;
+			if (e.type === "speechEnded") ended++;
+		}
+	}
+	assert.equal(started, 1, "speech opens the turn");
+	assert.equal(ended, 1, "and it closes after the silence");
+});

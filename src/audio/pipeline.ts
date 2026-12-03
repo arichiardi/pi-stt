@@ -53,6 +53,10 @@ export interface VadPipeline {
 	readonly label: string;
 	/** Gate phase (`silent`/`speaking`); `silent` on the pass-through. */
 	readonly phase: GatePhase;
+	/** Tracked noise floor (0 until the first non-speech frame updates the window). */
+	readonly noiseFloor: number;
+	/** Level a frame must reach to count as speech (0 while the gate is off). */
+	readonly gateLevel: number;
 	/** Runs the stage chain, then the gate. */
 	push(frame: Buffer): PushResult;
 	/** Resets stages and gate state (pre-roll, counters, resampler tail). */
@@ -81,6 +85,12 @@ export async function createVadPipeline(
 		label,
 		get phase() {
 			return gate.phase;
+		},
+		get noiseFloor() {
+			return gate.noiseFloor;
+		},
+		get gateLevel() {
+			return gate.gateLevel;
 		},
 		push(frame: Buffer): PushResult {
 			let f = frame;

@@ -37,6 +37,26 @@ const VAD_SAMPLES = Math.round((VAD_RATE * VAD_FRAME_MS) / 1000);
 /** How many native VAD frames fit in one capture frame (320/160 = 2). */
 export const SUBFRAMES_PER_CAPTURE = CAPTURE_SAMPLES_16 / VAD_SAMPLES;
 
+/**
+ * Noise gate: a frame only counts as speech when its level is at least
+ * `NOISE_GATE_FACTOR`x the tracked noise floor. The floor is the low percentile
+ * of recent non-speech frames. The gate stays off while the floor is below
+ * `NOISE_GATE_EPSILON` (no measurable noise, e.g. pure digital silence) and
+ * for the first `GATE_CALIBRATION_FRAMES` (~2 s) so a session never starts
+ * gated against a thin estimate.
+ *
+ * Interaction note: with the RMS engine, `RmsScorer` applies its own absolute
+ * margins on top of this relative gate. In loud rooms (floor > 0.015) the
+ * effective onset threshold is `floor x NOISE_GATE_FACTOR`; if that starts to
+ * mute real speech, prefer the fvad engine or raise the room SNR.
+ */
+const NOISE_GATE_FACTOR = 3;
+const NOISE_GATE_EPSILON = 1e-5;
+const GATE_CALIBRATION_FRAMES = 100;
+/** Frames in the noise-floor window (~5 s of 20 ms frames). */
+const FLOOR_WINDOW_FRAMES = 250;
+const FLOOR_PERCENTILE = 0.2;
+
 export type GatePhase = "silent" | "speaking";
 
 export type GateEvent = { type: "speechStarted" } | { type: "speechEnded" };
@@ -225,6 +245,9 @@ export class SpeechGate {
 	private prefill: Buffer[] = [];
 	private failOpen = false;
 	private warned = false;
+	private framesSeen = 0;
+	private readonly floorWindow: number[] = [];
+	private trackedFloor = 0;
 
 	constructor(options: SpeechGateOptions) {
 		this.scorer = options.scorer;
@@ -245,6 +268,17 @@ export class SpeechGate {
 		return this.state;
 	}
 
+	/** Tracked noise floor (low percentile of recent non-speech frames). */
+	get noiseFloor(): number {
+		return this.trackedFloor;
+	}
+
+	/** Level a frame must reach to count as speech (0 while the gate is off). */
+	get gateLevel(): number {
+		if (this.framesSeen <= GATE_CALIBRATION_FRAMES || this.trackedFloor < NOISE_GATE_EPSILON) return 0;
+		return this.trackedFloor * NOISE_GATE_FACTOR;
+	}
+
 	get wasmFallback(): boolean {
 		return this.failOpen;
 	}
@@ -260,6 +294,28 @@ export class SpeechGate {
 			if (sub.length && this.scorer.score(sub)) voiced = true;
 		}
 		return voiced;
+	}
+
+	/**
+	 * Tracks the noise floor: low percentile of recent non-speech frames. Speech
+	 * frames never update it (calibration included): the window tracks the room,
+	 * not the user's voice, so a session that starts with speech cannot learn a
+	 * speech-level floor and gate itself out. An empty window keeps the floor at
+	 * 0 and the gate off (fail-open).
+	 */
+	private updateFloor(level: number, voiced: boolean): void {
+		this.framesSeen++;
+		if (voiced) return;
+		this.floorWindow.push(level);
+		if (this.floorWindow.length > FLOOR_WINDOW_FRAMES) this.floorWindow.shift();
+		const sorted = [...this.floorWindow].sort((a, b) => a - b);
+		this.trackedFloor = sorted[Math.min(Math.floor(sorted.length * FLOOR_PERCENTILE), sorted.length - 1)];
+	}
+
+	/** Scorer label plus the noise gate: noise mislabeled as speech is dropped. */
+	private isVoiced(label: boolean, level: number): boolean {
+		if (!label) return false;
+		return level >= this.gateLevel;
 	}
 
 	push(captureFrame: Buffer): PushResult {
@@ -278,8 +334,12 @@ export class SpeechGate {
 			return { frames: [captureFrame], events: [] };
 		}
 
+		const level = rmsLevel(captureFrame);
+		this.updateFloor(level, label);
+		const voiced = this.isVoiced(label, level);
+
 		if (this.state === "silent") {
-			if (!label) {
+			if (!voiced) {
 				this.onset = 0;
 				this.pushPrefill(captureFrame);
 				return { frames: [], events: [] };
@@ -297,7 +357,7 @@ export class SpeechGate {
 		}
 
 		// speaking
-		if (label) {
+		if (voiced) {
 			this.hangover = this.hangoverFrames;
 			return { frames: [captureFrame], events: [] };
 		}
@@ -311,12 +371,15 @@ export class SpeechGate {
 		return { frames: [], events: [{ type: "speechEnded" }] };
 	}
 
-	/** Clears pre-roll, counters, state, and the resampler tail. Keeps fail-open. */
+	/** Clears pre-roll, counters, state, the resampler tail, and the noise floor. Keeps fail-open. */
 	reset(): void {
 		this.state = "silent";
 		this.onset = 0;
 		this.hangover = 0;
 		this.prefill = [];
+		this.framesSeen = 0;
+		this.floorWindow.length = 0;
+		this.trackedFloor = 0;
 		this.resample = createResampler16(this.captureRate, this.vadRate);
 	}
 
