@@ -87,6 +87,7 @@ function setup(branch: any[] = [], overrides: Record<string, any> = {}) {
 	let playerStops = 0;
 	let handlers: any;
 	let recorderHandlers: any;
+	const notified: [string, string?][] = [];
 	const socket = {
 		sent: [] as any[],
 		transport: { impl: "ws", authMode: "header" },
@@ -116,6 +117,7 @@ function setup(branch: any[] = [], overrides: Record<string, any> = {}) {
 		ui: {
 			theme,
 			notify(message: string, level?: string) {
+				notified.push([message, level]);
 				if (globalThis.__VOICE_DEBUG__) console.log("NOTIFY", level, message);
 			},
 			setStatus() {},
@@ -145,6 +147,7 @@ function setup(branch: any[] = [], overrides: Record<string, any> = {}) {
 		socket,
 		server,
 		ctx,
+		notified,
 		get playerStops() {
 			return playerStops;
 		},
@@ -528,6 +531,12 @@ test("dictate on a gateway without input transcription re-requests an ASR sessio
 	pushMic(env, [true, true, false, false, false]);
 	env.server(transcript("explain the audio module"));
 	assert.equal(env.ctx.ui.editorText, "explain the audio module");
+	// the fallback is calm: an info note that pi-stt adapts the model
+	const note = env.notified.find(([, level]) => level === "info");
+	assert.ok(note, "a note is shown");
+	assert.match(note[0], /is not a speech-to-text \(ASR\) model/);
+	assert.match(note[0], /pi-stt adapts it for this session/);
+	assert.equal(env.notified.some(([, level]) => level === "warning"), false, "no warning for dictate");
 });
 
 test("vad off (default): no commit, appends continue (regression)", async () => {

@@ -391,14 +391,26 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		providerCaps = caps;
 		spec = resolveModeSpec(spec, caps);
 		current.setCommitResponse(spec.clientCommitResponse);
-		// Dictate needs the user's words back. A gateway that dropped the
-		// input-transcription field from its echo cannot return them in a
-		// conversation session, so re-request the session as an ASR session
-		// (the gateway transcribes each committed turn, as in debug mode).
-		if (spec.id === "dictate" && caps.inputTranscript === false) {
-			current.updateSession({ sessionType: "transcription", withTools: false, createResponse: false });
-			log("dictate: echo has no input transcription; re-requested a transcription session");
-			ctx.ui.notify("dictate: gateway does not transcribe conversation turns; using an ASR session", "info");
+		// A conversation session the gateway cannot transcribe (it dropped the
+		// input-transcription field from its echo). The model may still ASR
+		// fine in a transcription session (e.g. LFM3 with a "Perform ASR"
+		// prompt), so dictate calmly falls back; unattended degrades - the
+		// model answers, but the user's words never reach the agent.
+		if (caps.inputTranscript === false && (spec.id === "dictate" || spec.id === "unattended")) {
+			if (spec.id === "dictate") {
+				current.updateSession({ sessionType: "transcription", withTools: false, createResponse: false });
+				log("dictate: echo has no input transcription; re-requested a transcription session");
+				ctx.ui.notify(
+					`dictate: ${caps.model || "this model"} is not a speech-to-text (ASR) model. pi-stt adapts it for this session, so your words are still transcribed.`,
+					"info",
+				);
+			} else {
+				log("unattended: echo has no input transcription; the user's words will not reach the agent");
+				ctx.ui.notify(
+					`unattended: ${caps.model || "this model"} is not a speech-to-text (ASR) model, so your words do not reach the agent.`,
+					"warning",
+				);
+			}
 		}
 		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} inputTranscript=${caps.inputTranscript ?? "?"} model=${caps.model || "(none)"}`);
 		log(`session echo=${JSON.stringify(current.sessionInfo)}`);
