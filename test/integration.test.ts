@@ -320,6 +320,32 @@ test("debug opens a transcription session: the user's words come back as a mic l
 	}
 });
 
+test("debug transcription does not request a response when the gateway echoes a conversation", async () => {
+	const { env, teardown } = debugEnv(
+		[true, true, false, false, false],
+		{ type: "realtime", model: "liquid/LFM3-Audio-2B", audio: { output: {} } },
+	);
+	try {
+		await env.pi.command("stt-live").handler("debug", env.ctx);
+		await flush();
+		const update = env.socket.sent.find((e) => e.type === "session.update");
+		assert.equal(update.session.type, "transcription", "still an ASR session");
+		// a commit must not trigger a model answer, whatever the gateway echoed
+		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		const types = env.socket.sent.map((e) => e.type);
+		const commitIdx = types.indexOf("input_audio_buffer.commit");
+		assert.ok(commitIdx >= 0, "commit sent");
+		assert.ok(!types.includes("response.create"), "no response.create after the commit");
+		// the gateway transcribes the committed turn; it becomes a mic line
+		env.server(transcript("explain the audio module"));
+		assert.deepEqual(env.pi.entries.map((e) => [e.data.role, e.data.text]), [["user", "explain the audio module"]]);
+		assert.equal(env.pi.custom.length, 0, "debug: no message to pi");
+		assert.equal(env.pi.sent.length, 0);
+	} finally {
+		teardown();
+	}
+});
+
 test("mode resets after stop: the next session is dictate (default)", async () => {
 	const env = setup();
 	await env.pi.command("stt-live").handler("debug", env.ctx);

@@ -33,7 +33,7 @@ test("debug behavior: transcription by default, text chat when responds", () => 
 	const d = VOICE_MODES.debug;
 	assert.deepEqual(d.debug, { responds: false });
 	assert.equal(modeRespondsAudio(d), false, "debug never speaks");
-	assert.equal(d.clientCommitResponse, true);
+	assert.equal(d.clientCommitResponse, false, "default debug is transcription: no response on commit");
 	const chatting = { ...d, debug: { responds: true } };
 	assert.equal(modeRespondsAudio(chatting), false);
 });

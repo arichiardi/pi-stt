@@ -290,9 +290,13 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		providerName = activeProviderName(config);
 		settings = config.providers[providerName];
 		// Debug behavior is per-provider: `debugResponds` picks the text-only
-		// conversation over the default transcription session.
+		// conversation over the default transcription session. The client VAD
+		// requests a response on commit only when the session answers, so the
+		// transcription session stays silent even on a gateway that echoes a
+		// conversation session.
 		if (spec.id === "debug") {
-			spec = { ...spec, debug: { responds: settings.debugResponds ?? false } };
+			const responds = settings.debugResponds ?? false;
+			spec = { ...spec, debug: { responds }, clientCommitResponse: responds };
 		}
 
 		const resolved = resolveProvider(providerName);

@@ -100,7 +100,8 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 		label: "debug",
 		commandHint: "debug test link",
 		sessionUpdate: { withTools: false },
-		clientCommitResponse: true,
+		// Pre-connection default; start() derives it from `debug.responds`.
+		clientCommitResponse: false,
 		startupContext: false,
 		userTranscript: "entry",
 		agentTranscript: "none",
