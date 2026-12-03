@@ -6,8 +6,9 @@
  * Run: node --test --experimental-strip-types ~/.pi/agent/extensions/voice/tests/integration.test.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { register } from "node:module";
 import { afterEach, beforeEach, test } from "node:test";
 
@@ -93,7 +94,8 @@ function setup(branch: any[] = [], overrides: Record<string, any> = {}) {
 		send(data: string) {
 			const parsed = JSON.parse(data);
 			socket.sent.push(parsed);
-			if (parsed.type === "session.update") queueMicrotask(() => server({ type: "session.updated" }));
+			if (parsed.type === "session.update")
+				queueMicrotask(() => server({ type: "session.updated", ...(overrides.sessionEcho ? { session: overrides.sessionEcho } : {}) }));
 		},
 		close() {},
 	};
@@ -170,7 +172,7 @@ const backgroundAgent = (callId: string, prompt: string) => ({
 const messagesOf = (socket: { sent: any[] }) =>
 	socket.sent.filter((e) => e.type !== "session.update" && e.item?.role !== "developer");
 
-test("unattended start envia o backend prompt, com realtime_start em instructions e sem item developer", async () => {
+test("unattended start sends the backend prompt, with realtime_start in instructions and no developer item", async () => {
 	const env = setup([
 		{ type: "message", message: { role: "user", content: "corrige o teste do parser" } },
 		{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "feito" }] } },
@@ -197,11 +199,11 @@ test("idle background_agent starts the turn with a delegation envelope, no outpu
 	assert.equal(messagesOf(env.socket).length, 0);
 });
 
-test("fim do run devolve [BACKEND], function_call_output e response.create nessa ordem", async () => {
+test("run end returns [BACKEND], function_call_output and response.create in that order", async () => {
 	const env = setup();
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	await flush();
-	env.server(backgroundAgent("call_1", "faz X"));
+	env.server(backgroundAgent("call_1", "do X"));
 	await env.pi.emit("agent_end", { messages: [{ role: "assistant", content: [{ type: "text", text: "X feito." }] }] }, env.ctx);
 	const [backend, output, create] = messagesOf(env.socket);
 	assert.equal(backend.item.content[0].text, "[BACKEND] X feito.");
@@ -216,7 +218,7 @@ test("background_agent with busy agent becomes steer and receives the ack for th
 	const env = setup();
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	await flush();
-	env.server(backgroundAgent("call_1", "faz X"));
+	env.server(backgroundAgent("call_1", "do X"));
 	env.ctx.idle = false;
 	env.server(backgroundAgent("call_2", "and also Y"));
 	assert.equal(env.pi.sent[1].deliverAs, "steer");
@@ -247,7 +249,7 @@ test("unattended: user speech goes to pi history without triggering a turn", asy
 	assert.equal(env.pi.custom[0].message.content, "[USER] explain the audio module");
 	assert.equal(env.pi.custom[0].message.display, true, "visivel no console");
 	assert.equal(env.pi.custom[0].options, undefined, "sem triggerTurn");
-	assert.equal(env.pi.entries.length, 0, "sem linha de mic no console");
+	assert.equal(env.pi.entries.length, 0, "no mic line in the console");
 });
 
 test("unattended: assistant transcript is appended to pi history as [VOICE]", async () => {
@@ -259,7 +261,7 @@ test("unattended: assistant transcript is appended to pi history as [VOICE]", as
 	assert.equal(env.pi.custom.length, 1);
 	assert.equal(env.pi.custom[0].message.content, "[VOICE] I will fix the parser now");
 	assert.equal(env.pi.custom[0].message.display, true, "visivel no console");
-	assert.equal(env.pi.entries.length, 0, "sem linha de speaker no console");
+	assert.equal(env.pi.entries.length, 0, "no speaker line in the console");
 });
 
 test("dictate (default): speech lands in the editor, nothing reaches pi", async () => {
@@ -273,10 +275,10 @@ test("dictate (default): speech lands in the editor, nothing reaches pi", async 
 	assert.equal(env.ctx.ui.editorText, "fix the parser");
 	env.server(transcript("and run the tests"));
 	assert.equal(env.ctx.ui.editorText, "fix the parser and run the tests");
-	assert.equal(env.pi.custom.length, 0, "dictate: sem mensagem para pi");
+	assert.equal(env.pi.custom.length, 0, "dictate: no message to pi");
 	assert.equal(env.pi.entries.length, 0);
 	assert.equal(env.pi.sent.length, 0);
-	assert.ok(!env.socket.sent.some((e) => e.type === "response.create"), "dictate: nunca responde");
+	assert.ok(!env.socket.sent.some((e) => e.type === "response.create"), "dictate: never answers");
 });
 
 test("starting a mode with an active session asks to stop first", async () => {
@@ -284,33 +286,38 @@ test("starting a mode with an active session asks to stop first", async () => {
 	await startVoice(env);
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	env.server(transcript("hello"));
-	assert.equal(env.pi.custom.length, 0, "sessao continua em dictate");
+	assert.equal(env.pi.custom.length, 0, "session stays in dictate");
 	assert.equal(env.ctx.ui.editorText, "hello");
 });
 
-test("debug starts a test session: mic line for the user, nothing reaches pi", async () => {
-	const env = setup();
-	await env.pi.command("stt-live").handler("debug", env.ctx);
-	await flush();
-	// instructions: debug note, no startup context (clean conversation)
-	const update = env.socket.sent.find((e) => e.type === "session.update");
-	assert.match(update.session.instructions, /Debug mode: the backend agent is not connected/);
-	assert.doesNotMatch(update.session.instructions, /Working directory/);
-	// user speech: mic line only, no pi message
-	env.server(transcript("explain the audio module"));
-	assert.deepEqual(env.pi.entries.map((e) => [e.data.role, e.data.text]), [["user", "explain the audio module"]]);
-	assert.equal(env.pi.custom.length, 0, "debug: sem mensagem para pi");
-	assert.equal(env.pi.sent.length, 0);
-	// agent speech: no line, no message
-	env.server({ type: "response.output_audio_transcript.done", transcript: "on it" });
-	assert.equal(env.pi.entries.length, 1);
-	assert.equal(env.pi.custom.length, 0);
-	// background_agent: stays on the realtime endpoint, no pi turn
-	env.server(backgroundAgent("call_d", "faz X"));
-	assert.equal(env.pi.sent.length, 0, "debug: sem turno em pi");
-	const output = messagesOf(env.socket).find((e) => e.type === "conversation.item.create" && e.item.call_id === "call_d");
-	assert.match(output.item.output, /Debug mode/);
-	assert.ok(env.socket.sent.some((e) => e.type === "response.create"), "modelo responde por voz");
+test("debug opens a transcription session: the user's words come back as a mic line", async () => {
+	const { env, teardown } = debugEnv();
+	try {
+		await env.pi.command("stt-live").handler("debug", env.ctx);
+		await flush();
+		// session.update requests an ASR session (transcription), not a conversation
+		const update = env.socket.sent.find((e) => e.type === "session.update");
+		assert.equal(update.session.type, "transcription");
+		assert.deepEqual(update.session.audio.input.transcription, { language: "en" });
+		assert.equal(update.session.audio.output, undefined, "no output in an ASR session");
+		assert.equal(update.session.tools, undefined);
+		assert.equal(update.session.instructions, undefined);
+		// the client VAD commit triggers the transcription, and requests no response
+		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		const types = env.socket.sent.map((e) => e.type);
+		const appendIdx = types.indexOf("input_audio_buffer.append");
+		const commitIdx = types.indexOf("input_audio_buffer.commit");
+		assert.ok(appendIdx >= 0, "audio forwarded");
+		assert.ok(commitIdx > appendIdx, "commit after the appends");
+		assert.ok(!types.includes("response.create"), "transcription session: no response.create");
+		// the gateway transcribes the committed turn; it becomes a mic line, nothing reaches pi
+		env.server(transcript("explain the audio module"));
+		assert.deepEqual(env.pi.entries.map((e) => [e.data.role, e.data.text]), [["user", "explain the audio module"]]);
+		assert.equal(env.pi.custom.length, 0, "debug: no message to pi");
+		assert.equal(env.pi.sent.length, 0);
+	} finally {
+		teardown();
+	}
 });
 
 test("mode resets after stop: the next session is dictate (default)", async () => {
@@ -320,13 +327,13 @@ test("mode resets after stop: the next session is dictate (default)", async () =
 	await env.pi.command("stt-live").handler("stop", env.ctx);
 	await startVoice(env);
 	env.server(transcript("explain the audio module"));
-	assert.equal(env.pi.entries.length, 0, "dictate: sem linha de mic");
-	assert.equal(env.pi.custom.length, 0, "dictate: sem mensagem para pi");
+	assert.equal(env.pi.entries.length, 0, "dictate: no mic line");
+	assert.equal(env.pi.custom.length, 0, "dictate: no message to pi");
 	assert.equal(env.ctx.ui.editorText, "explain the audio module");
 });
 
 
-test("onda do mic tolera tick sem frame e decai quando a captura para", async (t) => {
+test("mic waveform tolerates a tick without a frame and decays when capture stops", async (t) => {
  const env = setup();
  let widget: any;
  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1000 });
@@ -369,7 +376,74 @@ const vadGate = (labels: boolean[]) => ({
 	createGate: (options: any) => new SpeechGate({ ...options, onsetMs: 20, hangoverMs: 40, prefillMs: 0 }),
 });
 
-test("vad cliente: appends, depois commit, depois response.create na ordem", async () => {
+/** Like `setup` but with an fvad (client VAD) config, a scripted scorer, and a configurable gateway echo. */
+function debugEnv(
+	labels: boolean[] = [true, true, false, false, false],
+	session: Record<string, unknown> = {
+		type: "transcription",
+		object: "realtime.transcription_session",
+		audio: { input: { transcription: { model: "liquid/LFM3-Audio-2B", language: "en" } } },
+	},
+	extra: Record<string, unknown> = {},
+) {
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-debug-`);
+	mkdirSync(join(dir, "ar-llm"), { recursive: true });
+	writeFileSync(
+		join(dir, "ar-llm", "stt.json"),
+		JSON.stringify({
+			providers: {
+				openai: {
+					model: "gpt-realtime-2.1-mini",
+					voice: "marin",
+					language: "en",
+					vad: { engine: "fvad", mode: "normal", onsetMs: 20, hangoverMs: 40, prefillMs: 0 },
+					muteOnStart: false,
+					...extra,
+				},
+			},
+		}, null, "\t"),
+	);
+	process.env.PI_STT_AGENT_DIR = dir;
+	const env = setup([], { ...vadGate(labels), sessionEcho: session });
+	return {
+		env,
+		teardown: () => {
+			process.env.PI_STT_AGENT_DIR = undefined;
+			rmSync(dir, { recursive: true, force: true });
+		},
+	};
+}
+
+test("debug with debugResponds opens a text-only conversation and prints the answer", async () => {
+	const { env, teardown } = debugEnv(
+		[true, true, false, false, false],
+		{ type: "realtime", model: "liquid/LFM3-Audio-2B", audio: { output: {} } },
+		{ debugResponds: true },
+	);
+	try {
+		await env.pi.command("stt-live").handler("debug", env.ctx);
+		await flush();
+		const update = env.socket.sent.find((e) => e.type === "session.update");
+		assert.equal(update.session.type, "realtime", "responds: a conversation session");
+		assert.deepEqual(update.session.output_modalities, ["text"]);
+		// the client VAD commit requests the (text) answer
+		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		const types = env.socket.sent.map((e) => e.type);
+		const commitIdx = types.indexOf("input_audio_buffer.commit");
+		const createIdx = types.indexOf("response.create");
+		assert.ok(commitIdx >= 0, "commit sent");
+		assert.ok(createIdx > commitIdx, "response.create after the commit");
+		// the model's text answer prints as a console line, nothing reaches pi
+		env.server({ type: "response.output_text.done", text: "link works" });
+		assert.deepEqual(env.pi.entries.map((e) => [e.data.role, e.data.text]), [["agent", "link works"]]);
+		assert.equal(env.pi.sent.length, 0);
+		assert.equal(env.pi.custom.length, 0);
+	} finally {
+		teardown();
+	}
+});
+
+test("client vad: appends, then commit, then response.create in order", async () => {
 	const env = setup([], vadGate([true, true, false, false, false]));
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	await flush();
@@ -378,21 +452,21 @@ test("vad cliente: appends, depois commit, depois response.create na ordem", asy
 	const appendIdx = types.indexOf("input_audio_buffer.append");
 	const commitIdx = types.indexOf("input_audio_buffer.commit");
 	const createIdx = types.indexOf("response.create");
-	assert.ok(appendIdx >= 0, "audio encaminhado");
-	assert.ok(commitIdx > appendIdx, "commit depois dos appends");
-	assert.ok(createIdx > commitIdx, "response.create depois do commit");
+	assert.ok(appendIdx >= 0, "audio forwarded");
+	assert.ok(commitIdx > appendIdx, "commit after the appends");
+	assert.ok(createIdx > commitIdx, "response.create after the commit");
 });
 
-test("vad cliente: barge-in local para o player ao iniciar fala", async () => {
+test("client vad: local barge-in stops the player at speech start", async () => {
 	const env = setup([], vadGate([true, true]));
 	await startVoice(env);
 	const before = env.playerStops;
 	env.micFrame(Buffer.alloc(960));
 	env.micFrame(Buffer.alloc(960)); // onset reached => speechStarted => player.stop()
-	assert.equal(env.playerStops, before + 1, "player parado pelo gate local");
+	assert.equal(env.playerStops, before + 1, "player stopped by the local gate");
 });
 
-test("vad off (default): sem commit, appends seguem (regressao)", async () => {
+test("vad off (default): no commit, appends continue (regression)", async () => {
 	const env = setup(); // createScorer default => off => null => pass-through gate
 	await startVoice(env);
 	for (let k = 0; k < 10; k++) env.micFrame(Buffer.alloc(960));
@@ -401,7 +475,7 @@ test("vad off (default): sem commit, appends seguem (regressao)", async () => {
 	assert.ok(!types.includes("input_audio_buffer.commit"), "off: nunca commit");
 });
 
-test("vad: loader de scorer que lanca cai para fallback e mantem o audio a fluir", async () => {
+test("vad: a failing scorer loader falls back and keeps audio flowing", async () => {
 	let warned = "";
 	const env = setup([], {
 		createScorer: async (_e: any, _m: any, onWarn: (m: string) => void) => {

@@ -66,6 +66,23 @@ test("loadConfig keeps voice in list, falls back to first when absent", () => {
 	}
 });
 
+test("loadConfig parses debugResponds only when a boolean", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-debugres-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({ providers: { a: { model: "m", voice: "v", debugResponds: true }, b: { model: "m", voice: "v", debugResponds: "yes" } } }));
+		const cfg = loadConfig();
+		assert.equal(cfg.providers.a!.debugResponds, true);
+		assert.equal(cfg.providers.b!.debugResponds, undefined, "non-boolean is dropped");
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("normalizeVadEngine maps legacy aliases and rejects junk", () => {
 	assert.equal(normalizeVadEngine("off"), "server");
 	assert.equal(normalizeVadEngine("webrtc_fvad"), "fvad");

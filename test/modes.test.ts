@@ -9,6 +9,8 @@ const {
 	buildModeInstructions,
 	defaultBasePrompt,
 	modeRespondsAudio,
+	sessionUpdateFor,
+	debugSessionUpdate,
 } = await import("../src/modes.ts");
 
 test("mode ids match the table and the default is dictate", () => {
@@ -27,6 +29,15 @@ test("transcript targets per mode", () => {
 	assert.equal(t("debug").agentTranscript, "none");
 });
 
+test("debug behavior: transcription by default, text chat when responds", () => {
+	const d = VOICE_MODES.debug;
+	assert.deepEqual(d.debug, { responds: false });
+	assert.equal(modeRespondsAudio(d), false, "debug never speaks");
+	assert.equal(d.clientCommitResponse, true);
+	const chatting = { ...d, debug: { responds: true } };
+	assert.equal(modeRespondsAudio(chatting), false);
+});
+
 test("session shape per mode", () => {
 	const s = (id: string) => VOICE_MODES[id as keyof typeof VOICE_MODES];
 	// dictate: silent listener
@@ -41,15 +52,35 @@ test("session shape per mode", () => {
 	assert.equal(s("unattended").delegation, "on");
 	assert.equal(s("unattended").announcePrompts, true);
 	assert.equal(s("unattended").experimental, true);
-	// debug: chat, no tools, no pi context
+	// debug default: ASR (transcription) session, no tools
 	assert.equal(s("debug").sessionUpdate.withTools, false);
 	assert.equal(s("debug").startupContext, false);
 	assert.equal(s("debug").delegation, "off");
+	assert.deepEqual(debugSessionUpdate(s("debug")), {
+		sessionType: "transcription",
+		withTools: false,
+		createResponse: false,
+	});
+	assert.deepEqual(sessionUpdateFor(s("debug")), {
+		sessionType: "transcription",
+		withTools: false,
+		createResponse: false,
+	});
+	// debug with responds: text-only conversation, no tools
+	const respondingDebug = { ...s("debug"), debug: { responds: true } };
+	assert.deepEqual(sessionUpdateFor(respondingDebug), {
+		outputModalities: ["text"],
+		withTools: false,
+		createResponse: false,
+	});
+	// non-debug modes use their static entry
+	assert.equal(sessionUpdateFor(s("dictate")), s("dictate").sessionUpdate);
+	assert.equal(sessionUpdateFor(s("unattended")), s("unattended").sessionUpdate);
 });
 
 test("responds-audio follows the output modalities", () => {
 	assert.equal(modeRespondsAudio(VOICE_MODES.unattended), true);
-	assert.equal(modeRespondsAudio(VOICE_MODES.debug), true);
+	assert.equal(modeRespondsAudio(VOICE_MODES.debug), false);
 	assert.equal(modeRespondsAudio(VOICE_MODES.dictate), false);
 });
 
@@ -58,7 +89,11 @@ test("instructions per mode", () => {
 	assert.match(base, /kapitan/);
 	assert.match(buildModeInstructions(VOICE_MODES.dictate, base, "ctx"), /Dictation mode/);
 	assert.doesNotMatch(buildModeInstructions(VOICE_MODES.debug, base, "ctx"), /Working directory/);
-	assert.match(buildModeInstructions(VOICE_MODES.debug, base, "ctx"), /Debug mode/);
+	const dbg = buildModeInstructions(VOICE_MODES.debug, base, "ctx");
+	assert.match(dbg, /Debug mode/);
+	assert.match(dbg, /transcribes your speech/);
+	const respondingDebug = { ...VOICE_MODES.debug, debug: { responds: true } };
+	assert.match(buildModeInstructions(respondingDebug, base, "ctx"), /in text only/);
 	const un = buildModeInstructions(VOICE_MODES.unattended, base, "Working directory: /x");
 	assert.match(un, /kapitan/);
 	assert.match(un, /Working directory: \/x/);

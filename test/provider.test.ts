@@ -78,6 +78,19 @@ test("resolution: debug on a transcription session keeps the entry target", () =
 	assert.equal(db.clientCommitResponse, false);
 });
 
+test("resolution: debug with a text answer routes the agent transcript to the console entry", () => {
+	const caps = parseProviderCaps({ type: "realtime" });
+	const db = resolveModeSpec({ ...VOICE_MODES.debug, debug: { responds: true } }, caps);
+	assert.equal(db.agentTranscript, "entry");
+	// the mode table stays untouched
+	assert.equal(VOICE_MODES.debug.agentTranscript, "none");
+});
+
+test("resolution: a default debug spec passes through a conversation unchanged", () => {
+	const caps = parseProviderCaps({ type: "realtime" });
+	assert.equal(resolveModeSpec(VOICE_MODES.debug, caps), VOICE_MODES.debug);
+});
+
 test("resolution: a conversation spec passes through unchanged", () => {
 	const caps = parseProviderCaps({ type: "realtime" });
 	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps), VOICE_MODES.unattended);
@@ -102,6 +115,10 @@ test("startNote shows mode, model, caps, and the input contract", () => {
 	assert.equal(
 		startNote(VOICE_MODES.debug, asr),
 		"debug · voxtral-mini (transcription only) - transcript only. f9 mute",
+	);
+	assert.equal(
+		startNote({ ...VOICE_MODES.debug, debug: { responds: true } }, asr),
+		"debug · voxtral-mini (transcription only) - text answers. f9 mute",
 	);
 });
 

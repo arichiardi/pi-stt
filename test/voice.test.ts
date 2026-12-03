@@ -45,11 +45,23 @@ test("unattended: both speakers become visible session messages", () => {
 	assert.equal(entries.length, 0);
 });
 
-test("debug: user becomes a console entry, agent is dropped", () => {
+test("debug: user becomes a console entry, agent is dropped on the raw spec", () => {
 	const { sink, entries, messages } = makeSink();
 	routeTranscript("user", "testing one two", VOICE_MODES.debug, sink);
 	routeTranscript("agent", "hello", VOICE_MODES.debug, sink);
 	assert.deepEqual(entries, [{ role: "user", text: "testing one two" }]);
+	assert.equal(messages.length, 0);
+});
+
+test("debug: on a resolved text-only spec the agent answer becomes a console entry", () => {
+	const { sink, entries, messages } = makeSink();
+	const resolved = { ...VOICE_MODES.debug, agentTranscript: "entry" as const };
+	routeTranscript("user", "testing one two", resolved, sink);
+	routeTranscript("agent", "hello there", resolved, sink);
+	assert.deepEqual(entries, [
+		{ role: "user", text: "testing one two" },
+		{ role: "agent", text: "hello there" },
+	]);
 	assert.equal(messages.length, 0);
 });
 
@@ -112,12 +124,12 @@ function makeActions(opts: { idle?: boolean; sendError?: boolean } = {}) {
 test("delegation off: refusal, response only when the mode speaks", () => {
 	const cases: Array<["dictate" | "debug", boolean]> = [
 		["dictate", false],
-		["debug", true],
+		["debug", false],
 	];
 	for (const [mode, respond] of cases) {
 		const live = makeActions();
 		const d = new DelegationController(live.actions);
-		d.handle(VOICE_MODES[mode], "c1", "faz X", undefined as any);
+		d.handle(VOICE_MODES[mode], "c1", "do X", undefined as any);
 		assert.equal(live.turns.length, 0);
 		assert.equal(live.working.length, 0);
 		assert.equal(live.calls.length, 1);
@@ -130,11 +142,11 @@ test("delegation off: refusal, response only when the mode speaks", () => {
 test("idle: starts the turn, enters working, marks the call active", () => {
 	const live = makeActions({ idle: true });
 	const c = new DelegationController(live.actions);
-	c.handle(VOICE_MODES.unattended, "c1", "faz X", undefined as any);
+	c.handle(VOICE_MODES.unattended, "c1", "do X", undefined as any);
 	assert.equal(c.active, "c1");
 	assert.equal(live.turns.length, 1);
 	assert.equal(live.turns[0].steer, false);
-	assert.match(live.turns[0].text, /faz X/);
+	assert.match(live.turns[0].text, /do X/);
 	assert.equal(live.working.length, 1);
 	assert.equal(live.calls.length, 0);
 });

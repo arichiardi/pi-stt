@@ -80,7 +80,7 @@ test("onset: um clique isolado nunca abre o turno", () => {
 	}
 });
 
-test("hangover: 5 frames silenciosos mantem aberto, o 6o fecha (uma vez)", () => {
+test("hangover: 5 silent frames keep it open, the 6th closes it (once)", () => {
 	// speaking, hangoverFrames = 5 (hangoverMs = 100)
 	const gate = new SpeechGate({
 		scorer: scriptedScorer([true, false, false, false, false, false, false]),
@@ -94,7 +94,7 @@ test("hangover: 5 frames silenciosos mantem aberto, o 6o fecha (uma vez)", () =>
 		const result = gate.push(markerFrame(i));
 		ended += result.events.filter((e) => e.type === "speechEnded").length;
 	}
-	assert.equal(ended, 1, "fecha exatamente uma vez");
+	assert.equal(ended, 1, "closes exactly once");
 });
 
 test("hangover: fala durante a janela reinicia a contagem", () => {
@@ -111,7 +111,7 @@ test("hangover: fala durante a janela reinicia a contagem", () => {
 		if (result.events.some((e) => e.type === "speechEnded")) closes.push(i);
 	}
 	// Speech on frame 4 restarts the count; the 5 frame window closes on frame 10 (4+1+5).
-	assert.deepEqual(closes, [10], "fecha so depois de 5 frames de silencio apos a ultima fala");
+	assert.deepEqual(closes, [10], "closes only after 5 silent frames past the last speech");
 });
 
 test("pre-roll + contiguidade: nenhuma palavra perdida no inicio", () => {
@@ -134,7 +134,7 @@ test("pre-roll + contiguidade: nenhuma palavra perdida no inicio", () => {
 	);
 });
 
-test("nenhum frame e encaminhado depois de speechEnded", () => {
+test("no frame is forwarded after speechEnded", () => {
 	const gate = new SpeechGate({
 		scorer: scriptedScorer([true, false, false, false, false, false]),
 		onsetMs: 20,
@@ -147,7 +147,7 @@ test("nenhum frame e encaminhado depois de speechEnded", () => {
 	assert.deepEqual(after.frames, [], "nada apos o commit point");
 });
 
-test("dois turnos em um gate: abre, fecha, abre", () => {
+test("two turns in one gate: open, close, open", () => {
 	const labels = [
 		true, // 0 opens
 		true, // 1
@@ -179,7 +179,7 @@ test("reset() a meio do turno limpa pre-roll e estado; nenhum evento no reset", 
 	assert.deepEqual(after.events, [{ type: "speechStarted" }]);
 });
 
-test("fail-open: pontuador que lanca => encaminha tudo, avisa uma vez", () => {
+test("fail-open: a throwing scorer => forward everything, warn once", () => {
 	let warns = 0;
 	const boom: FrameScorer = {
 		kind: "rms",
@@ -190,10 +190,10 @@ test("fail-open: pontuador que lanca => encaminha tudo, avisa uma vez", () => {
 	const gate = new SpeechGate({ scorer: boom, onsetMs: 40, hangoverMs: 100, prefillMs: 0, onWarn: () => warns++ });
 	const a = gate.push(markerFrame(0));
 	const b = gate.push(markerFrame(1));
-	assert.deepEqual(a.frames.length, 1, "frame encaminhado");
-	assert.deepEqual(b.frames.length, 1, "frame encaminhado (fail-open)");
+	assert.deepEqual(a.frames.length, 1, "frame forwarded");
+	assert.deepEqual(b.frames.length, 1, "frame forwarded (fail-open)");
 	assert.deepEqual(a.events, []);
-	assert.equal(warns, 1, "um unico aviso");
+	assert.equal(warns, 1, "single warning");
 });
 
 test("motor off: passa-tudo, zero eventos, stream byte-identico", async () => {
@@ -212,7 +212,7 @@ test("motor off: passa-tudo, zero eventos, stream byte-identico", async () => {
 	assert.deepEqual(Buffer.concat(out), Buffer.concat(input));
 });
 
-test("createScorer rms devolve RmsScorer; loader que lanca cai para RMS com aviso", async () => {
+test("createScorer rms returns RmsScorer; a failing loader falls back to RMS with a warning", async () => {
 	const rms = await createScorer("rms", "aggressive");
 	assert.equal(rms?.kind, "rms");
 	// Injected loader that throws => RMS fallback with a warning (deterministic, no WASM)
@@ -221,13 +221,13 @@ test("createScorer rms devolve RmsScorer; loader que lanca cai para RMS com avis
 		throw new Error("no wasm");
 	};
 	const primary = await createScorer("fvad", "aggressive", (m) => (warned = m), boom);
-	assert.equal(primary?.kind, "rms", "fallback RMS quando o loader lanca");
+	assert.equal(primary?.kind, "rms", "RMS fallback when the loader throws");
 	assert.match(warned, /WASM/);
 });
 
 test("RMS: silencia nao e falada, senoide alta e falada apos calibracao", () => {
 	const scorer = new RmsScorer({ calibrationFrames: 4 });
-	for (let i = 0; i < 4; i++) assert.equal(scorer.score(silentFrame(160)), false, "calibracao silenciosa");
+	for (let i = 0; i < 4; i++) assert.equal(scorer.score(silentFrame(160)), false, "silent calibration");
 	// Calibration done: silence stays non-speech
 	assert.equal(scorer.score(silentFrame(160)), false);
 	// A loud sine tone opens

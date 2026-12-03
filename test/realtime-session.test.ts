@@ -238,7 +238,7 @@ test("response.create while active is deferred until response.done (queue of 1)"
 	assert.deepEqual(next, [{ type: "response.create" }]);
 });
 
-test("function_call_output e item [BACKEND] seguem o formato esperado", async () => {
+test("function_call_output and [BACKEND] item follow the expected format", async () => {
 	const { transport, session } = await readySession();
 	const before = transport.sent.length;
 	session.functionCallOutput("call_1", "ok");
@@ -300,7 +300,7 @@ test("setCommitResponse(false) remove o response.create do commitAndRespond", as
 	assert.deepEqual(sent, [{ type: "input_audio_buffer.commit" }]);
 });
 
-test("sessionInfo expoe o payload do ultimo eco de sessao", async () => {
+test("sessionInfo exposes the payload of the last session echo", async () => {
 	const transport = fakeTransport();
 	const { session } = makeSession(transport);
 	const connecting = session.connect();

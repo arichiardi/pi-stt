@@ -23,14 +23,14 @@ const fixture = JSON.parse(readFileSync(join(here, "fixtures/realtime-events.jso
 for (const testCase of fixture) {
 	test(`realtime: ${testCase.name}`, () => {
 		const event = parseRealtimeEvent(testCase.raw) as Record<string, unknown> | null;
-		assert.ok(event, "evento deveria ser reconhecido");
+		assert.ok(event, "event should be recognized");
 		for (const [key, expected] of Object.entries(testCase.expect)) {
 			if (key === "pcmBase64") {
 				assert.equal((event.pcm as Buffer).toString("base64"), expected);
 			} else if (key === "message") {
 				assert.equal(event.message, expected);
 			} else {
-				assert.equal(event[key], expected, `campo ${key}`);
+				assert.equal(event[key], expected, `field ${key}`);
 			}
 		}
 	});
@@ -40,6 +40,19 @@ test("garbage does not become an event", () => {
 	assert.equal(parseRealtimeEvent(null), null);
 	assert.equal(parseRealtimeEvent("texto"), null);
 	assert.equal(parseRealtimeEvent({ no: "type" }), null);
+});
+
+test("response.output_text delta/done map to the assistant transcript", () => {
+	assert.deepEqual(parseRealtimeEvent({ type: "response.output_text.delta", delta: "lin" }), {
+		kind: "assistant_transcript",
+		text: "lin",
+		final: false,
+	});
+	assert.deepEqual(parseRealtimeEvent({ type: "response.output_text.done", text: "link works" }), {
+		kind: "assistant_transcript",
+		text: "link works",
+		final: true,
+	});
 });
 
 test("V2 payload: conversation with auto-response and server VAD", () => {
@@ -57,10 +70,21 @@ test("V2 payload: conversation with auto-response and server VAD", () => {
 	assert.equal(session.session.audio.output.voice, DEFAULT_PROVIDER.voice);
 	assert.equal(session.session.tool_choice, "auto");
 	assert.equal(session.session.instructions, "instr");
-	assert.equal(session.session.model, undefined, "modelo vai na URL");
+	assert.equal(session.session.model, undefined, "model goes in the URL");
 });
 
-test("payload V2 declara background_agent e remain_silent com os nomes da API", () => {
+test("V2 payload: transcription session is minimal and language-tagged", () => {
+	const session = buildSessionUpdate({ ...DEFAULT_PROVIDER, language: "en" }, "ignored", { sessionType: "transcription" }) as any;
+	assert.equal(session.session.type, "transcription");
+	assert.deepEqual(session.session.audio.input.transcription, { language: "en" });
+	assert.equal(session.session.audio.input.turn_detection, null);
+	assert.equal(session.session.audio.output, undefined, "no output in an ASR session");
+	assert.equal(session.session.tools, undefined);
+	assert.equal(session.session.instructions, undefined);
+	assert.equal(session.session.output_modalities, undefined);
+});
+
+test("V2 payload: background_agent and remain_silent keep the API names", () => {
 	const tools = (buildSessionUpdate(DEFAULT_PROVIDER, "x") as any).session.tools as Array<any>;
 	assert.deepEqual(
 		tools.map((tool) => tool.name),
@@ -70,7 +94,7 @@ test("payload V2 declara background_agent e remain_silent com os nomes da API", 
 	assert.equal(tools[0].parameters.additionalProperties, false);
 });
 
-test("vad cliente ativo => turn_detection null; off => server_vad preservado", () => {
+test("client vad active => turn_detection null; off => server_vad preserved", () => {
 	const client = { ...DEFAULT_PROVIDER, vad: { ...DEFAULT_PROVIDER.vad, engine: "fvad" as const } };
 	assert.equal((buildSessionUpdate(client, "x") as any).session.audio.input.turn_detection, null);
 	const rms = { ...DEFAULT_PROVIDER, vad: { ...DEFAULT_PROVIDER.vad, engine: "rms" as const } };
@@ -96,13 +120,13 @@ test("instructions: backend prompt, with startup context when present", () => {
 	assert.ok(prompt.includes("The user's name is Igor."));
 	assert.ok(!prompt.includes("{{ user_first_name }}"));
 	assert.equal(buildInstructions(prompt), prompt.trim());
-	assert.equal(buildInstructions(prompt, "Contexto X"), `${prompt.trim()}\n\nContexto X`);
+	assert.equal(buildInstructions(prompt, "Context X"), `${prompt.trim()}\n\nContext X`);
 });
 
 test("start and end developer items come from templates", () => {
 	assert.ok(START_INSTRUCTIONS.startsWith("Realtime conversation started."));
 	assert.ok(END_INSTRUCTIONS.startsWith("Realtime conversation ended."));
-	const item = developerItem("oi") as any;
+	const item = developerItem("hi") as any;
 	assert.equal(item.type, "conversation.item.create");
 	assert.equal(item.item.role, "developer");
 	assert.equal(item.item.content[0].type, "input_text");
