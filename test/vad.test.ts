@@ -39,6 +39,12 @@ function silentFrame(samples = 480): Buffer {
 	return Buffer.alloc(samples * 2);
 }
 
+/** 20 ms capture frame: 220 Hz tone at RMS ~0.35 (real speech level). */
+const speechFrame = () => toneFrame(0.5);
+
+/** 20 ms capture frame: 220 Hz tone at RMS ~3.4e-4 (noise bed above the gate epsilon). */
+const noiseFrame = () => toneFrame(0.0005);
+
 /**
  * Scripted scorer: each capture frame consumes SUBFRAMES_PER_CAPTURE
  * score calls; the label for frame i is `labels[i]`. Ignores the content.
@@ -66,16 +72,16 @@ function gateFor(labels: boolean[], opts: { onsetMs?: number; hangoverMs?: numbe
 
 test("onset: precisa de N frames falados para abrir o turno", () => {
 	const gate = gateFor([true, true], { onsetMs: 40 }); // onsetFrames = 2
-	const first = gate.push(markerFrame(0));
+	const first = gate.push(speechFrame());
 	assert.deepEqual(first.events, [], "um frame falado nao abre");
-	const second = gate.push(markerFrame(1));
+	const second = gate.push(speechFrame());
 	assert.deepEqual(second.events, [{ type: "speechStarted" }], "o segundo frame abre");
 });
 
 test("onset: um clique isolado nunca abre o turno", () => {
 	const gate = gateFor([false, true, false, false], { onsetMs: 60 }); // onsetFrames = 3
 	for (let i = 0; i < 4; i++) {
-		const result = gate.push(markerFrame(i));
+		const result = gate.push(i === 1 ? speechFrame() : silentFrame());
 		assert.equal(result.events.filter((e) => e.type === "speechStarted").length, 0);
 	}
 });
@@ -88,10 +94,10 @@ test("hangover: 5 silent frames keep it open, the 6th closes it (once)", () => {
 		hangoverMs: 100,
 		prefillMs: 0,
 	});
-	gate.push(markerFrame(0)); // opens
+	gate.push(speechFrame()); // opens
 	let ended = 0;
 	for (let i = 1; i < 7; i++) {
-		const result = gate.push(markerFrame(i));
+		const result = gate.push(silentFrame());
 		ended += result.events.filter((e) => e.type === "speechEnded").length;
 	}
 	assert.equal(ended, 1, "closes exactly once");
@@ -104,10 +110,10 @@ test("hangover: fala durante a janela reinicia a contagem", () => {
 		hangoverMs: 100, // 5 frames
 		prefillMs: 0,
 	});
-	gate.push(markerFrame(0)); // opens
+	gate.push(speechFrame()); // opens
 	const closes: number[] = [];
 	for (let i = 1; i < 12; i++) {
-		const result = gate.push(markerFrame(i));
+		const result = gate.push(i === 4 ? speechFrame() : silentFrame());
 		if (result.events.some((e) => e.type === "speechEnded")) closes.push(i);
 	}
 	// Speech on frame 4 restarts the count; the 5 frame window closes on frame 10 (4+1+5).
@@ -121,7 +127,7 @@ test("pre-roll + contiguidade: nenhuma palavra perdida no inicio", () => {
 		hangoverMs: 100,
 		prefillMs: 2000, // covers the whole silent prefix
 	});
-	const input = [markerFrame(0), markerFrame(1), markerFrame(2), markerFrame(3)];
+	const input = [silentFrame(), silentFrame(), speechFrame(), speechFrame()];
 	const out: Buffer[] = [];
 	for (const frame of input) {
 		const { frames } = gate.push(frame);
@@ -141,9 +147,9 @@ test("no frame is forwarded after speechEnded", () => {
 		hangoverMs: 40, // 2 frames
 		prefillMs: 0,
 	});
-	gate.push(markerFrame(0)); // opens
-	for (let i = 1; i <= 3; i++) gate.push(markerFrame(i)); // closes on frame 3
-	const after = gate.push(markerFrame(4));
+	gate.push(speechFrame()); // opens
+	for (let i = 1; i <= 3; i++) gate.push(silentFrame()); // closes on frame 3
+	const after = gate.push(silentFrame());
 	assert.deepEqual(after.frames, [], "nada apos o commit point");
 });
 
@@ -157,7 +163,7 @@ test("two turns in one gate: open, close, open", () => {
 	const gate = new SpeechGate({ scorer: scriptedScorer(labels), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
 	const events: string[] = [];
 	for (let i = 0; i < labels.length; i++) {
-		for (const e of gate.push(markerFrame(i)).events) events.push(e.type);
+		for (const e of gate.push(i < 2 || i >= 8 ? speechFrame() : silentFrame()).events) events.push(e.type);
 	}
 	assert.deepEqual(events, ["speechStarted", "speechEnded", "speechStarted"]);
 });
@@ -169,10 +175,12 @@ test("reset() a meio do turno limpa pre-roll e estado; nenhum evento no reset", 
 		hangoverMs: 100,
 		prefillMs: 2000,
 	});
-	gate.push(markerFrame(0)); // pre-roll builds up
+	gate.push(silentFrame()); // pre-roll builds up
 	gate.reset();
 	assert.equal(gate.phase, "silent");
-	const after = gate.push(markerFrame(1));
+	const open = speechFrame();
+	open.writeInt16LE(1, 0); // marker for the byte-identity check below
+	const after = gate.push(open);
 	// On opens on the first spoken frame; the pre-reset frame (index 0) does not leak.
 	assert.equal(after.frames.length, 1, "so o frame atual abre o turno");
 	assert.equal(after.frames[0].readInt16LE(0), 1, "pre-roll pre-reset nao vaza");
@@ -258,13 +266,11 @@ test("remostador preserva um sinal constante (nivel medio)", () => {
 	for (let i = 0; i < out.length / 2; i++) assert.equal(out.readInt16LE(i * 2), 1000);
 });
 
-// Noise-gate tests. `toneFrame(0.0005)` is the noise bed (RMS ~3.4e-4, above the
-// gate epsilon so the gate is active); `toneFrame(0.5)` is real speech (RMS ~0.35).
-// The scorer is scripted all-true in the noise cases: the worst case where the
-// engine mislabels the noise bed as speech and only the level gate can stop it.
-
-const noiseFrame = () => toneFrame(0.0005);
-const speechFrame = () => toneFrame(0.5);
+// Noise-gate tests. `noiseFrame` is the noise bed (RMS ~3.4e-4, above the
+// gate epsilon so the adaptive gate is active); `speechFrame` is real speech
+// (RMS ~0.35). The scorer is scripted all-true in the noise cases: the
+// worst case where the engine mislabels the noise bed as speech and only the
+// level gate can stop it.
 
 test("noise gate: sustained noise stops opening turns once the floor is learned", () => {
 	// The scorer flickers (3 voiced, 1 silent per 4 frames) so the non-speech
@@ -316,6 +322,25 @@ test("noise gate: reset clears the floor state", () => {
 	assert.equal(gate.noiseFloor, 0);
 	assert.equal(gate.gateLevel, 0);
 	assert.equal(gate.phase, "silent");
+});
+
+test("noise gate: a pinned scorer cannot hold a turn open on sub-minimum hum", () => {
+	// The scorer says voiced for everything; the level is a constant low hum
+	// below the absolute minimum. The floor never learns (no non-speech
+	// frames), so only the minimum can close the turn after real speech.
+	const gate = new SpeechGate({ scorer: scriptedScorer([...Array(320).fill(true)]), onsetMs: 40, hangoverMs: 100, prefillMs: 0 });
+	const hum = () => toneFrame(0.0001); // RMS ~7e-5, below the minimum
+	let started = 0;
+	let ended = -1;
+	for (let i = 0; i < 320; i++) {
+		const result = gate.push(i < 10 ? speechFrame() : hum());
+		for (const e of result.events) {
+			if (e.type === "speechStarted") started++;
+			if (e.type === "speechEnded" && ended === -1) ended = i;
+		}
+	}
+	assert.equal(started, 1);
+	assert.ok(ended >= 10 && ended < 20, `turn closes one hangover after the speech (got ${ended})`);
 });
 
 test("noise gate: trailing noise does not extend the hangover", () => {

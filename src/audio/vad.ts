@@ -56,6 +56,16 @@ const GATE_CALIBRATION_FRAMES = 100;
 /** Frames in the noise-floor window (~5 s of 20 ms frames). */
 const FLOOR_WINDOW_FRAMES = 250;
 const FLOOR_PERCENTILE = 0.2;
+/**
+ * Absolute minimum level (RMS) a frame must reach to count as speech,
+ * independent of the adaptive floor. The floor can only be learned from
+ * frames the scorer labels non-speech; a scorer that pins "voiced" on
+ * sustained noise would otherwise leave the floor at 0 and the gate off,
+ * letting noise extend the hangover forever and hold a turn open. 1e-4
+ * (~ -80 dBFS) is below any deliberate speech and above the ambient noise
+ * of a quiet room.
+ */
+const VOICE_GATE_MIN = 1e-4;
 
 export type GatePhase = "silent" | "speaking";
 
@@ -312,10 +322,15 @@ export class SpeechGate {
 		this.trackedFloor = sorted[Math.min(Math.floor(sorted.length * FLOOR_PERCENTILE), sorted.length - 1)];
 	}
 
-	/** Scorer label plus the noise gate: noise mislabeled as speech is dropped. */
+	/**
+	 * Scorer label plus the noise gate: a frame counts as speech only above
+	 * the higher of the absolute minimum and the adaptive floor gate. Noise
+	 * mislabeled as speech is dropped, and a pinned scorer cannot hold a turn
+	 * open on sub-minimum levels.
+	 */
 	private isVoiced(label: boolean, level: number): boolean {
 		if (!label) return false;
-		return level >= this.gateLevel;
+		return level >= Math.max(VOICE_GATE_MIN, this.gateLevel);
 	}
 
 	push(captureFrame: Buffer): PushResult {

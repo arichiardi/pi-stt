@@ -43,9 +43,12 @@ two kinds of parts:
   pipeline label surfaces active stages in start logs.
 - **The gate decides boundaries.** `SpeechGate` owns onset, hangover,
   pre-roll, and the `speechStarted` / `speechEnded` events. It may use
-  additional *signals* for its decisions (today: an adaptive noise-floor
-  gate over frame level), but it never modifies audio bytes. Frames the
-  gate forwards are byte-identical to what the stages emitted.
+  additional *signals* for its decisions (today: frame level against an
+  adaptive noise floor — the 20th percentile of recent non-speech frames x 3
+  — and an absolute minimum-signal level, so a scorer that pins "voiced" on
+  sustained noise cannot hold a turn open), but it never modifies audio
+  bytes. Frames the gate forwards are byte-identical to what the stages
+  emitted.
 - **Order is fixed:** stages run in list order, then the gate. Stages see
   the raw capture; the gate sees the processed frames.
 - **Engine selection is orthogonal to both.** The `server` engine is a

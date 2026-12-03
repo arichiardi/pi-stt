@@ -303,7 +303,7 @@ test("debug opens a transcription session: the user's words come back as a mic l
 		assert.equal(update.session.tools, undefined);
 		assert.equal(update.session.instructions, undefined);
 		// the client VAD commit triggers the transcription, and requests no response
-		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		pushMic(env, [true, true, false, false, false]);
 		const types = env.socket.sent.map((e) => e.type);
 		const appendIdx = types.indexOf("input_audio_buffer.append");
 		const commitIdx = types.indexOf("input_audio_buffer.commit");
@@ -331,7 +331,7 @@ test("debug transcription does not request a response when the gateway echoes a 
 		const update = env.socket.sent.find((e) => e.type === "session.update");
 		assert.equal(update.session.type, "transcription", "still an ASR session");
 		// a commit must not trigger a model answer, whatever the gateway echoed
-		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		pushMic(env, [true, true, false, false, false]);
 		const types = env.socket.sent.map((e) => e.type);
 		const commitIdx = types.indexOf("input_audio_buffer.commit");
 		assert.ok(commitIdx >= 0, "commit sent");
@@ -402,6 +402,18 @@ const vadGate = (labels: boolean[]) => ({
 	createGate: (options: any) => new SpeechGate({ ...options, onsetMs: 20, hangoverMs: 40, prefillMs: 0 }),
 });
 
+/** 20 ms capture frame (960 bytes) with real speech energy: 220 Hz at RMS ~0.35. */
+function spokenFrame(): Buffer {
+	const frame = Buffer.alloc(960);
+	for (let i = 0; i < 480; i++) frame.writeInt16LE(Math.round(16384 * Math.sin((2 * Math.PI * 220 * i) / 24000)), i * 2);
+	return frame;
+}
+
+/** Pushes one capture frame per scripted label: speech energy on the voiced ones, silence on the rest. */
+const pushMic = (env: any, labels: boolean[]) => {
+	for (const voiced of labels) env.micFrame(voiced ? spokenFrame() : Buffer.alloc(960));
+};
+
 /** Like `setup` but with an fvad (client VAD) config, a scripted scorer, and a configurable gateway echo. */
 function debugEnv(
 	labels: boolean[] = [true, true, false, false, false],
@@ -453,7 +465,7 @@ test("debug with debugResponds opens a text-only conversation and prints the ans
 		assert.equal(update.session.type, "realtime", "responds: a conversation session");
 		assert.deepEqual(update.session.output_modalities, ["text"]);
 		// the client VAD commit requests the (text) answer
-		for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+		pushMic(env, [true, true, false, false, false]);
 		const types = env.socket.sent.map((e) => e.type);
 		const commitIdx = types.indexOf("input_audio_buffer.commit");
 		const createIdx = types.indexOf("response.create");
@@ -473,7 +485,7 @@ test("client vad: appends, then commit, then response.create in order", async ()
 	const env = setup([], vadGate([true, true, false, false, false]));
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	await flush();
-	for (let k = 0; k < 5; k++) env.micFrame(Buffer.alloc(960));
+	pushMic(env, [true, true, false, false, false]);
 	const types = env.socket.sent.map((e) => e.type);
 	const appendIdx = types.indexOf("input_audio_buffer.append");
 	const commitIdx = types.indexOf("input_audio_buffer.commit");
@@ -487,8 +499,7 @@ test("client vad: local barge-in stops the player at speech start", async () => 
 	const env = setup([], vadGate([true, true]));
 	await startVoice(env);
 	const before = env.playerStops;
-	env.micFrame(Buffer.alloc(960));
-	env.micFrame(Buffer.alloc(960)); // onset reached => speechStarted => player.stop()
+	pushMic(env, [true, true]); // onset reached => speechStarted => player.stop()
 	assert.equal(env.playerStops, before + 1, "player stopped by the local gate");
 });
 
@@ -511,6 +522,6 @@ test("vad: a failing scorer loader falls back and keeps audio flowing", async ()
 		createGate: (options: any) => new SpeechGate({ ...options, onsetMs: 20, hangoverMs: 40, prefillMs: 0 }),
 	});
 	await startVoice(env);
-	for (let k = 0; k < 3; k++) env.micFrame(Buffer.alloc(960));
+	pushMic(env, [true, true, true]);
 	assert.ok(env.socket.sent.some((e) => e.type === "input_audio_buffer.append"), "audio continua");
 });
