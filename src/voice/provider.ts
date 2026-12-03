@@ -58,10 +58,18 @@ export function capsLabel(caps: ProviderCaps): string {
  *   triggers the transcription);
  * - the unattended user transcript routes to the pi agent as a turn;
  * - prompts are not announced by voice.
- * Conversation specs pass through unchanged (same object).
+ * Debug text-only answers route the model reply to the console entry.
+ * All other conversation specs pass through unchanged (same object).
  */
 export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceModeSpec {
-	if (caps.kind !== "transcription") return spec;
+	if (caps.kind !== "transcription") {
+		// Debug with a text-only answer routes the model reply to the console
+		// entry instead of dropping it.
+		if (spec.id === "debug" && spec.debug?.responds) {
+			return { ...spec, agentTranscript: "entry" };
+		}
+		return spec;
+	}
 	return {
 		...spec,
 		clientCommitResponse: false,
@@ -76,6 +84,6 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 export function startNote(spec: VoiceModeSpec, caps: ProviderCaps): string {
 	const who = caps.model ? `${caps.model} (${capsLabel(caps)})` : capsLabel(caps);
 	const mode = spec.experimental ? `${spec.id} (experimental)` : spec.id;
-	const clause = spec.id === "dictate" ? "ENTER to send" : spec.id === "debug" ? "transcript only" : "no ENTER";
+	const clause = spec.id === "dictate" ? "ENTER to send" : spec.id === "debug" ? (spec.debug?.responds ? "text answers" : "transcript only") : "no ENTER";
 	return `${mode} · ${who} - ${clause}. f9 mute`;
 }

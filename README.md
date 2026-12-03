@@ -70,8 +70,13 @@ speech is:
   `[VOICE]` message without triggering a turn (`sendMessage` without `triggerTurn`),
   so the agent sees and evaluates it in the model context; the voice model can
   delegate work via `background_agent`.
-- **debug**: the user transcript prints as a 🎙️ line in the console; the pi session
-  is not touched: no messages, no delegation, no startup context.
+- **debug**: link test, the pi session is not touched: no messages, no
+  delegation, no startup context. Two variants, picked per provider by the
+  `debugResponds` key in `stt.json`:
+  - `false` (default): a transcription session — your words come back as a 🎙️
+    console line, the model does not answer.
+  - `true`: a text-only conversation — the model answers in text, the reply
+    prints as a 🔊 console line (your own words are not transcribed).
 
 ## Credential
 

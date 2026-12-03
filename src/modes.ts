@@ -26,6 +26,12 @@ export const DEFAULT_VOICE_MODE: VoiceMode = "dictate";
 /** Where a consolidated transcript goes. */
 export type TranscriptTarget = "editor" | "session" | "turn" | "entry" | "none";
 
+/** Mode-specific realtime behavior for debug. */
+export interface DebugBehavior {
+	/** The model answers in text (conversation session). Off = pure transcription session (ASR only). */
+	responds: boolean;
+}
+
 export interface VoiceModeSpec {
 	id: VoiceMode;
 	/** Label for `/stt-live status`. */
@@ -48,6 +54,8 @@ export interface VoiceModeSpec {
 	delegationRefusal: string;
 	/** Announce pi prompts (permission, error, confirmation) by voice. */
 	announcePrompts: boolean;
+	/** Debug link-testing behavior. Ignored by the other modes. */
+	debug?: DebugBehavior;
 }
 
 const DICTATION_INSTRUCTIONS =
@@ -55,9 +63,9 @@ const DICTATION_INSTRUCTIONS =
 	"are written into a text editor for the user to review and submit with ENTER. " +
 	"Never speak, never produce output, never call any tool.";
 
-const DEBUG_INSTRUCTIONS =
+const DEBUG_INSTRUCTIONS_BASE =
 	"Debug mode: the backend agent is not connected. Never call background_agent. " +
-	"The user is testing the voice link; answer conversationally only.";
+	"The user is testing the voice link; ";
 
 export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	dictate: {
@@ -99,19 +107,55 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 		delegation: "off",
 		delegationRefusal: "Debug mode: the backend is not connected. I can only chat.",
 		announcePrompts: false,
+		debug: { responds: false },
 	},
 };
 
 /** The realtime instructions for a mode. `basePrompt` is the provider prompt or the built-in persona. */
 export function buildModeInstructions(spec: VoiceModeSpec, basePrompt: string, startupContext: string): string {
 	if (spec.id === "dictate") return DICTATION_INSTRUCTIONS;
-	if (spec.id === "debug") return `${basePrompt}\n\n${DEBUG_INSTRUCTIONS}`;
+	if (spec.id === "debug") {
+		const how = spec.debug?.responds
+			? "answer conversationally, in text only; the transcript of your answer is shown in the console. Never speak."
+			: "the session transcribes your speech; the transcript is shown in the console.";
+		return `${basePrompt}\n\n${DEBUG_INSTRUCTIONS_BASE}${how}`;
+	}
 	return buildInstructions(basePrompt, spec.startupContext ? startupContext : "");
 }
 
-/** The session can produce spoken replies. */
+/**
+ * The `session.update` overrides for a mode. Debug derives its shape from
+ * `debug.responds` at runtime; the other modes use their static entry.
+ */
+export function sessionUpdateFor(spec: VoiceModeSpec): SessionUpdateOptions {
+	return spec.id === "debug" ? debugSessionUpdate(spec) : spec.sessionUpdate;
+}
+
+/** The session can produce spoken replies. Debug never speaks. */
 export function modeRespondsAudio(spec: VoiceModeSpec): boolean {
+	if (spec.id === "debug") return false;
 	return (spec.sessionUpdate.outputModalities ?? ["audio"]).includes("audio");
+}
+
+/**
+ * Debug `session.update` shape. `responds` opens a conversation with a
+ * text-only answer (the client VAD gate sends `response.create` on commit);
+ * otherwise it requests a transcription session: the gateway ASRs each
+ * committed turn and the model never answers.
+ */
+export function debugSessionUpdate(spec: VoiceModeSpec): SessionUpdateOptions {
+	if (spec.debug?.responds) {
+		return {
+			outputModalities: ["text"],
+			withTools: false,
+			createResponse: false,
+		};
+	}
+	return {
+		sessionType: "transcription",
+		withTools: false,
+		createResponse: false,
+	};
 }
 
 /** Built-in persona + realtime start policy (used when the provider has no custom prompt). */

@@ -150,6 +150,12 @@ export interface SttEntry {
 	vad: VadSettings;
 	/** Start muted (f9 unmutes). */
 	muteOnStart: boolean;
+	/**
+	 * Debug mode behavior. When true, debug opens a conversation and the model
+	 * answers in text. Default (absent): a pure transcription session that
+	 * returns the user's own words only.
+	 */
+	debugResponds?: boolean;
 }
 
 export interface SttConfig {
@@ -179,9 +185,11 @@ export const DEFAULT_PROVIDER: SttEntry = {
 
 /**
  * pi agent root: `PI_CODING_AGENT_DIR` or `~/.config/pi/agent`.
+ * `PI_STT_AGENT_DIR` points the extension at a test root (also isolates
+ * `stt.json` and `auth.json` reads).
  */
 export function agentDir(): string {
-	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".config", "pi", "agent");
+	return process.env.PI_STT_AGENT_DIR || process.env.PI_CODING_AGENT_DIR || join(homedir(), ".config", "pi", "agent");
 }
 
 export function settingsPath(): string {
@@ -218,6 +226,7 @@ export function loadConfig(): SttConfig {
 				...(typeof e.prompt === "string" && e.prompt.trim() ? { prompt: e.prompt } : {}),
 				vad: normalizeVad(e.vad),
 				muteOnStart: typeof e.muteOnStart === "boolean" ? e.muteOnStart : false,
+				...(typeof e.debugResponds === "boolean" ? { debugResponds: e.debugResponds } : {}),
 			};
 		}
 		return { providers };

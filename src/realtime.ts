@@ -7,6 +7,7 @@
  */
 
 import type { SttEntry } from "./config.ts";
+import { log } from "./log.ts";
 import { openRealtimeSocket, type OpenSocketOptions, type TransportInfo, type VoiceSocket } from "./socket.ts";
 
 export type VoiceEvent =
@@ -68,6 +69,13 @@ export function parseRealtimeEvent(raw: unknown): VoiceEvent | null {
 		case "response.output_audio_transcript.done":
 			return { kind: "assistant_transcript", text: String(event.transcript ?? ""), final: true };
 
+		// Text-only responses (output_modalities ["text"]), e.g. debug on a local backend.
+		case "response.output_text.delta":
+			return { kind: "assistant_transcript", text: String(event.delta ?? ""), final: false };
+
+		case "response.output_text.done":
+			return { kind: "assistant_transcript", text: String(event.text ?? ""), final: true };
+
 		case "input_audio_buffer.speech_started":
 			return { kind: "speech_started" };
 
@@ -112,6 +120,8 @@ export function buildInstructions(backendPrompt: string, startupContext = ""): s
 
 /** Per-session overrides for `session.update` (mode-specific behavior). */
 export interface SessionUpdateOptions {
+	/** Session type: `"realtime"` conversation, `"transcription"` ASR-only (the gateway transcribes each committed turn). */
+	sessionType?: "realtime" | "transcription";
 	/** Response output modalities (default `["audio"]`). */
 	outputModalities?: string[];
 	/** Include the voice tools `background_agent`/`remain_silent` (default true). */
@@ -129,10 +139,28 @@ export function buildSessionUpdate(
 	instructions: string,
 	update: SessionUpdateOptions = {},
 ): Record<string, unknown> {
+	if (update.sessionType === "transcription") {
+		// ASR session: the gateway transcribes each committed turn. No response
+		// output, no tools, no instructions (the server builds the ASR prompt;
+		// `language` selects it, e.g. "Perform ASR in English." for LFM3).
+		return {
+			type: "session.update",
+			session: {
+				type: "transcription",
+				audio: {
+					input: {
+						format: { type: "audio/pcm", rate: PCM_RATE },
+						transcription: settings.language ? { language: settings.language } : {},
+						turn_detection: null,
+					},
+				},
+			},
+		};
+	}
 	return {
 		type: "session.update",
 		session: {
-			type: "realtime",
+			type: update.sessionType ?? "realtime",
 			instructions,
 			output_modalities: update.outputModalities ?? ["audio"],
 			audio: {
@@ -313,8 +341,14 @@ export class RealtimeSession {
 			this.lastSession = (parsed as { session?: unknown } | null)?.session;
 		}
 
-		if (type === "response.created") this.responseActive = true;
-		if (type === "response.done") this.onResponseFinished();
+		if (type === "response.created") {
+			this.responseActive = true;
+			log("response created");
+		}
+		if (type === "response.done") {
+			log("response done");
+			this.onResponseFinished();
+		}
 
 		if (this.state === "configuring" && type === "session.updated") {
 			this.state = "ready";
@@ -367,6 +401,8 @@ export class RealtimeSession {
 			return false;
 		}
 		try {
+			const type = String(event.type ?? "");
+			if (type === "input_audio_buffer.commit" || type === "response.create") log(`send ${type}`);
 			socket.send(JSON.stringify(event));
 			return true;
 		} catch (error) {

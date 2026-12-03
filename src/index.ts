@@ -75,6 +75,7 @@ import {
 	VOICE_MODES,
 	buildModeInstructions,
 	defaultBasePrompt,
+	sessionUpdateFor,
 	type VoiceMode,
 	type VoiceModeSpec,
 } from "./modes.ts";
@@ -288,6 +289,11 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		config = loadConfig();
 		providerName = activeProviderName(config);
 		settings = config.providers[providerName];
+		// Debug behavior is per-provider: `debugResponds` picks the text-only
+		// conversation over the default transcription session.
+		if (spec.id === "debug") {
+			spec = { ...spec, debug: { responds: settings.debugResponds ?? false } };
+		}
 
 		const resolved = resolveProvider(providerName);
 		if (!resolved.apiKey) {
@@ -320,7 +326,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		firstFrameLogged = false;
 		lastHeartbeatAt = Date.now();
 		log(
-			`start mode=${spec.id} provider=${providerName} model=${settings.model} vad=${settings.vad.engine} muted=${muted}`,
+			`start mode=${spec.id} provider=${providerName} model=${settings.model} voice=${settings.voice} language=${settings.language ?? "(none)"} vad=${settings.vad.engine} muted=${muted}`,
 		);
 
 		if (ctx.mode === "tui") {
@@ -352,7 +358,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			baseUrl: resolved.baseUrl,
 			settings: sessionSettings,
 			instructions,
-			updateOptions: spec.sessionUpdate,
+			updateOptions: sessionUpdateFor(spec),
 			openSocket: deps.openSocket,
 			onEvent,
 			onClose: (reason) => {
@@ -382,6 +388,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		spec = resolveModeSpec(spec, caps);
 		current.setCommitResponse(spec.clientCommitResponse);
 		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} model=${caps.model || "(none)"}`);
+		log(`session echo=${JSON.stringify(current.sessionInfo)}`);
 
 		try {
 			const routes = await deps.openEcho();
