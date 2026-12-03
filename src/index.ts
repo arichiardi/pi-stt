@@ -391,7 +391,16 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		providerCaps = caps;
 		spec = resolveModeSpec(spec, caps);
 		current.setCommitResponse(spec.clientCommitResponse);
-		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} model=${caps.model || "(none)"}`);
+		// Dictate needs the user's words back. A gateway that dropped the
+		// input-transcription field from its echo cannot return them in a
+		// conversation session, so re-request the session as an ASR session
+		// (the gateway transcribes each committed turn, as in debug mode).
+		if (spec.id === "dictate" && caps.inputTranscript === false) {
+			current.updateSession({ sessionType: "transcription", withTools: false, createResponse: false });
+			log("dictate: echo has no input transcription; re-requested a transcription session");
+			ctx.ui.notify("dictate: gateway does not transcribe conversation turns; using an ASR session", "info");
+		}
+		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} inputTranscript=${caps.inputTranscript ?? "?"} model=${caps.model || "(none)"}`);
 		log(`session echo=${JSON.stringify(current.sessionInfo)}`);
 
 		try {

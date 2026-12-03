@@ -11,7 +11,7 @@ test("a transcription session is ASR-only, model under audio.input.transcription
 		type: "transcription",
 		audio: { input: { format: { type: "audio/pcm", rate: 16000 }, transcription: { model: "voxtral-mini" } } },
 	});
-	assert.deepEqual(caps, { kind: "transcription", speaks: false, tools: false, model: "voxtral-mini" });
+	assert.deepEqual(caps, { kind: "transcription", speaks: false, tools: false, model: "voxtral-mini", inputTranscript: true });
 });
 
 test("a realtime session with audio output and tools is a speaking conversation", () => {
@@ -21,12 +21,32 @@ test("a realtime session with audio output and tools is a speaking conversation"
 		audio: { input: { format: {} }, output: { format: {} } },
 		tools: [{ type: "function", name: "background_agent" }],
 	});
-	assert.deepEqual(caps, { kind: "conversation", speaks: true, tools: true, model: "lfm3-omni" });
+	assert.deepEqual(caps, { kind: "conversation", speaks: true, tools: true, model: "lfm3-omni", inputTranscript: false });
 });
 
 test("a realtime session without audio output or tools is a text conversation", () => {
 	const caps = parseProviderCaps({ type: "realtime", model: "m" });
-	assert.deepEqual(caps, { kind: "conversation", speaks: false, tools: false, model: "m" });
+	assert.deepEqual(caps, { kind: "conversation", speaks: false, tools: false, model: "m", inputTranscript: undefined });
+});
+
+test("a conversation echo without the input-transcription field marks it dropped", () => {
+	// The pelagic-ai gateway keeps `audio.input` but drops `transcription`:
+	// it cannot return the user's words in a conversation session.
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "liquid/LFM3-Audio-2B",
+		audio: {
+			input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null },
+			output: { format: { type: "audio/pcm", rate: 24000 }, voice: "female" },
+		},
+	});
+	assert.equal(caps.kind, "conversation");
+	assert.equal(caps.inputTranscript, false);
+});
+
+test("a gateway that echoes no session leaves input transcription unknown", () => {
+	assert.equal(parseProviderCaps(undefined).inputTranscript, undefined);
+	assert.equal(parseProviderCaps({ object: "realtime.session", model: "m" }).inputTranscript, undefined);
 });
 
 test("an empty tools array is no tools", () => {

@@ -278,6 +278,16 @@ export class RealtimeSession {
 		return this.lastSession;
 	}
 
+	/**
+	 * Re-issue `session.update` with new overrides, once the provider caps
+	 * are known (e.g. dictate falling back to a transcription session on a
+	 * gateway that drops input transcription). No-op while not ready.
+	 */
+	updateSession(updateOptions: SessionUpdateOptions): void {
+		if (this.state !== "ready") return;
+		this.send(buildSessionUpdate(this.options.settings, this.options.instructions, updateOptions));
+	}
+
 	/** Resolves only when `session.updated` arrives. Rejects on error, close, or timeout. */
 	connect(): Promise<void> {
 		if (this.state !== "idle") return Promise.reject(new Error("realtime session already started"));

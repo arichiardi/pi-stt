@@ -21,6 +21,13 @@ export interface ProviderCaps {
 	tools: boolean;
 	/** Model name from the session echo ("" when the gateway omits it). */
 	model: string;
+	/**
+	 * The session transcribes the user's input: `true`/`false` when the
+	 * gateway echoes `audio.input` (it either kept or dropped the
+	 * `transcription` field), `undefined` when the gateway echoes no
+	 * session at all (unknown).
+	 */
+	inputTranscript: boolean | undefined;
 }
 
 /**
@@ -37,11 +44,17 @@ export function parseProviderCaps(session: unknown): ProviderCaps {
 	// The transcription echo names the model under audio.input.transcription,
 	// the conversation echo under `model`.
 	const model = s.model ?? s.audio?.input?.transcription?.model;
+	// A gateway that drops the input-transcription field cannot return the
+	// user's words in a conversation session; only a known absence counts
+	// (no echo at all leaves the capability unknown).
+	const input = s.audio?.input;
+	const inputTranscript: boolean | undefined = input ? Boolean(input.transcription) : undefined;
 	return {
 		kind,
 		speaks: kind === "conversation" && Boolean(s.audio?.output),
 		tools: kind === "conversation" && hasTools,
 		model: typeof model === "string" ? model : "",
+		inputTranscript,
 	};
 }
 

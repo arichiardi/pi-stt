@@ -503,6 +503,33 @@ test("client vad: local barge-in stops the player at speech start", async () => 
 	assert.equal(env.playerStops, before + 1, "player stopped by the local gate");
 });
 
+test("dictate on a gateway without input transcription re-requests an ASR session", async () => {
+	const env = setup(
+		[],
+		{
+			...vadGate([true, true, false, false, false]),
+			// pelagic-ai style echo: `audio.input` present, `transcription` dropped
+			sessionEcho: {
+				type: "realtime",
+				model: "liquid/LFM3-Audio-2B",
+				audio: {
+					input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null },
+					output: { format: { type: "audio/pcm", rate: 24000 }, voice: "female" },
+				},
+			},
+		},
+	);
+	await startVoice(env);
+	const updates = env.socket.sent.filter((e) => e.type === "session.update");
+	assert.equal(updates.length, 2, "the session is re-requested after the caps");
+	assert.equal(updates[1].session.type, "transcription", "the fallback is an ASR session");
+	assert.equal(updates[1].session.tools, undefined, "no tools in the ASR session");
+	// the committed turn is transcribed and lands in the editor
+	pushMic(env, [true, true, false, false, false]);
+	env.server(transcript("explain the audio module"));
+	assert.equal(env.ctx.ui.editorText, "explain the audio module");
+});
+
 test("vad off (default): no commit, appends continue (regression)", async () => {
 	const env = setup(); // createScorer default => off => null => pass-through gate
 	await startVoice(env);
