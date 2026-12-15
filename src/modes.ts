@@ -16,7 +16,14 @@
  */
 
 import { buildInstructions, type SessionUpdateOptions } from "./realtime.ts";
-import { START_INSTRUCTIONS, backendPrompt } from "./prompts.ts";
+import {
+	DEBUG_INSTRUCTIONS_BASE,
+	DEBUG_RESPONDS_HOW,
+	DEBUG_TRANSCRIBE_HOW,
+	DICTATION_INSTRUCTIONS,
+	START_INSTRUCTIONS,
+	backendPrompt,
+} from "./prompts.ts";
 
 export type VoiceMode = "dictate" | "unattended" | "debug";
 export const VOICE_MODE_IDS: readonly VoiceMode[] = ["dictate", "unattended", "debug"];
@@ -57,15 +64,6 @@ export interface VoiceModeSpec {
 	/** Debug link-testing behavior. Ignored by the other modes. */
 	debug?: DebugBehavior;
 }
-
-const DICTATION_INSTRUCTIONS =
-	"Dictation mode: you are the speech engine of a dictation interface. The user's words " +
-	"are written into a text editor for the user to review and submit with ENTER. " +
-	"Never speak, never produce output, never call any tool.";
-
-const DEBUG_INSTRUCTIONS_BASE =
-	"Debug mode: the backend agent is not connected. Never call background_agent. " +
-	"The user is testing the voice link; ";
 
 export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	dictate: {
@@ -112,13 +110,24 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
 	},
 };
 
-/** The realtime instructions for a mode. `basePrompt` is the provider prompt or the built-in persona. */
-export function buildModeInstructions(spec: VoiceModeSpec, basePrompt: string, startupContext: string): string {
+/**
+ * The realtime instructions for a mode. `modePrompt` is the per-mode override
+ * (`settings.prompts[mode]`); when absent, `basePrompt` (the provider prompt or
+ * the built-in persona) plus the built-in defaults are used. A mode override
+ * replaces the built-in instructions for that mode; the startup context is
+ * still appended where the spec asks for it.
+ */
+export function buildModeInstructions(
+	spec: VoiceModeSpec,
+	basePrompt: string,
+	startupContext: string,
+	modePrompt?: string,
+): string {
+	const override = modePrompt?.trim();
+	if (override) return buildInstructions(override, spec.startupContext ? startupContext : "");
 	if (spec.id === "dictate") return DICTATION_INSTRUCTIONS;
 	if (spec.id === "debug") {
-		const how = spec.debug?.responds
-			? "answer conversationally, in text only; the transcript of your answer is shown in the console. Never speak."
-			: "the session transcribes your speech; the transcript is shown in the console.";
+		const how = spec.debug?.responds ? DEBUG_RESPONDS_HOW : DEBUG_TRANSCRIBE_HOW;
 		return `${basePrompt}\n\n${DEBUG_INSTRUCTIONS_BASE}${how}`;
 	}
 	return buildInstructions(basePrompt, spec.startupContext ? startupContext : "");

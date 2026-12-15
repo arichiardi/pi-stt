@@ -66,6 +66,49 @@ test("loadConfig keeps voice in list, falls back to first when absent", () => {
 	}
 });
 
+test("loadConfig keeps per-mode prompts, drops blank and unknown keys", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-prompts-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({
+			providers: { p: {
+				model: "m",
+				voice: "v",
+				prompts: {
+					unattended: "Speak like a pirate.",
+					dictate: "   ",
+					nope: "unknown mode",
+				},
+			} } },
+		));
+		const cfg = loadConfig();
+		assert.deepEqual(cfg.providers.p!.prompts, { unattended: "Speak like a pirate." });
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("loadConfig drops prompts when absent or empty", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-noprompts-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({ providers: { p: { model: "m", voice: "v", prompts: {} }, q: { model: "m", voice: "v" } } }));
+		const cfg = loadConfig();
+		assert.equal(cfg.providers.p!.prompts, undefined);
+		assert.equal(cfg.providers.q!.prompts, undefined);
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("loadConfig parses debugResponds only when a boolean", () => {
 	const prev = process.env.PI_STT_AGENT_DIR;
 	const dir = mkdtempSync(`${tmpdir()}/pi-stt-debugres-`);

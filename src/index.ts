@@ -351,7 +351,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		const startupContext = spec.startupContext
 			? buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd)
 			: "";
-		const instructions = buildModeInstructions(spec, basePrompt, startupContext);
+		const instructions = buildModeInstructions(spec, basePrompt, startupContext, settings.prompts?.[spec.id]);
 		// The client VAD must not request a spoken response on commit when the spec
 		// does not answer (dictate).
 		const sessionSettings = spec.clientCommitResponse
@@ -657,6 +657,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			`language: ${settings.language ?? "(auto)"}`,
 			`model: ${settings.model}`,
 			`prompt: ${settings.prompt?.trim() ? `custom (${settings.prompt.trim().length} chars)` : "(default persona)"}`,
+			...(Object.keys(settings.prompts ?? {}).length > 0
+				? [`prompts (per mode): ${Object.entries(settings.prompts).map(([mode, text]) => `${mode} (${text!.trim().length} chars)`).join(", ")}`]
+				: []),
 			`vad: ${v.engine} · mode: ${v.mode} · onset ${v.onsetMs}ms · hangover ${v.hangoverMs}ms · prefill ${v.prefillMs}ms`,
 		];
 	}

@@ -98,3 +98,24 @@ test("instructions per mode", () => {
 	assert.match(un, /kapitan/);
 	assert.match(un, /Working directory: \/x/);
 });
+
+test("per-mode prompt override replaces the built-in instructions", () => {
+	const base = defaultBasePrompt("kapitan");
+	// Override wins over the built-in dictation instructions.
+	const dictated = buildModeInstructions(VOICE_MODES.dictate, base, "ctx", "Keep answers under 10 words.");
+	assert.equal(dictated, "Keep answers under 10 words.");
+	assert.doesNotMatch(dictated, /Dictation mode/);
+	// Override wins over the provider persona for unattended; startup context still appended.
+	const un = buildModeInstructions(
+		VOICE_MODES.unattended,
+		base,
+		"Working directory: /x",
+		"Speak like a pirate.",
+	);
+	assert.equal(un, "Speak like a pirate.\n\nWorking directory: /x");
+	// Override wins for debug too; no base persona or debug boilerplate remains.
+	const dbg = buildModeInstructions(VOICE_MODES.debug, base, "ctx", "Custom debug prompt.");
+	assert.equal(dbg, "Custom debug prompt.");
+	// Blank overrides are ignored: defaults apply.
+	assert.match(buildModeInstructions(VOICE_MODES.dictate, base, "ctx", "   "), /Dictation mode/);
+});
