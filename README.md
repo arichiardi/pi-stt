@@ -100,6 +100,7 @@ the model, voice, an optional provider `voices` list, and VAD.
 
 ```json
 {
+  "userNickname": "ada",
   "providers": {
     "openai": {
       "model": "gpt-realtime-2.1-mini",
@@ -140,9 +141,13 @@ the built-in default.
 
 A file path can be absolute, start with `~`, or be relative to `stt.json`
 (resolved against `<agentDir>/ar-llm/`). File content is a template:
-`{{ user_first_name }}` is replaced with the user's name; any other `{{ ... }}`
+`{{ user_nickname }}` is replaced with the user's nickname; any other `{{ ... }}`
 token is left as written. If the file is missing or unreadable, the mode falls
 back to its built-in default and a warning is written to the debug log.
+
+`userNickname` sits at the top level of `stt.json` (not per-provider) and fills
+`{{ user_nickname }}` in prompt templates. When blank or unset, the literal
+`user` is used.
 
 The current AEC path uses the default PulseAudio/PipeWire devices. Explicit ALSA
 devices are rejected so playback cannot bypass the echo reference.
