@@ -178,6 +178,8 @@ export interface SttEntry {
 export interface SttConfig {
 	/** Provider name to voice settings. Key = pi provider name. */
 	providers: Record<string, SttEntry>;
+	/** User's nickname for `{{ user_nickname }}` in prompts. Blank falls back to "user". */
+	userNickname?: string;
 }
 
 export interface ResolvedProvider {
@@ -292,7 +294,12 @@ export function loadConfig(): SttConfig {
 				...(typeof e.debugResponds === "boolean" ? { debugResponds: e.debugResponds } : {}),
 			};
 		}
-		return { providers };
+		return {
+			providers,
+			...(typeof raw.userNickname === "string" && raw.userNickname.trim()
+				? { userNickname: raw.userNickname.trim() }
+				: {}),
+		};
 	} catch {
 		return { providers: { openai: { ...DEFAULT_PROVIDER, vad: { ...DEFAULT_VAD } } } };
 	}

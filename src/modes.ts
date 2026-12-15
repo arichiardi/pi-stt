@@ -169,6 +169,6 @@ export function debugSessionUpdate(spec: VoiceModeSpec): SessionUpdateOptions {
 }
 
 /** Built-in persona + realtime start policy (used when the provider has no custom prompt). */
-export function defaultBasePrompt(userName = "there"): string {
-	return `${backendPrompt(userName)}\n\n${START_INSTRUCTIONS}`;
+export function defaultBasePrompt(userNickname = "user"): string {
+	return `${backendPrompt(userNickname)}\n\n${START_INSTRUCTIONS}`;
 }

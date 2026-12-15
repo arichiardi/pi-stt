@@ -347,14 +347,14 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// Session shape comes from the mode spec: instructions, modality, tools.
 		// A provider `prompt` replaces the built-in persona; the startup context is
 		// appended only when the spec asks for it (unattended continues the session).
-		const userName = process.env.USER || process.env.USERNAME || "there";
+		const userName = config.userNickname || "user";
 		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(userName);
 		const startupContext = spec.startupContext
 			? buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd)
 			: "";
 		// A per-mode override may be inline text or a `{ file }` reference (ADR 0009);
 		// resolve it here, leaving the config's raw form untouched.
-		const modePrompt = resolvePromptSource(settings.prompts?.[spec.id], { user_first_name: userName });
+		const modePrompt = resolvePromptSource(settings.prompts?.[spec.id], { user_nickname: userName });
 		if (modePrompt.warning) log(`prompt: ${modePrompt.warning}`);
 		const instructions = buildModeInstructions(spec, basePrompt, startupContext, modePrompt.text);
 		// The client VAD must not request a spoken response on commit when the spec

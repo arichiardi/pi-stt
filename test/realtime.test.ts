@@ -118,7 +118,7 @@ test("instructions: backend prompt, with startup context when present", () => {
 	const prompt = backendPrompt("Igor");
 	assert.ok(prompt.startsWith("## Identity, tone, and role"));
 	assert.ok(prompt.includes("The user's name is Igor."));
-	assert.ok(!prompt.includes("{{ user_first_name }}"));
+	assert.ok(!prompt.includes("{{ user_nickname }}"));
 	assert.equal(buildInstructions(prompt), prompt.trim());
 	assert.equal(buildInstructions(prompt, "Context X"), `${prompt.trim()}\n\nContext X`);
 });

@@ -127,6 +127,38 @@ test("loadConfig parses debugResponds only when a boolean", () => {
 	}
 });
 
+test("loadConfig trims userNickname", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-nickname-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({ userNickname: "  kapitan  ", providers: { p: { model: "m", voice: "v" } } }));
+		const cfg = loadConfig();
+		assert.equal(cfg.userNickname, "kapitan");
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("loadConfig drops a blank userNickname", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-nickname-blank-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({ userNickname: "   ", providers: { p: { model: "m", voice: "v" } } }));
+		const cfg = loadConfig();
+		assert.equal(cfg.userNickname, undefined);
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("normalizeVadEngine maps legacy aliases and rejects junk", () => {
 	assert.equal(normalizeVadEngine("off"), "server");
 	assert.equal(normalizeVadEngine("webrtc_fvad"), "fvad");
@@ -171,8 +203,8 @@ test("resolvePromptSource reads a file and substitutes variables", () => {
 	try {
 		process.env.PI_STT_AGENT_DIR = dir;
 		mkdirSync(join(dir, "ar-llm"), { recursive: true });
-		writeFileSync(join(dir, "ar-llm", "persona.md"), "You are {{ user_first_name }}. Speak tersely.");
-		const got = resolvePromptSource({ file: join(dir, "ar-llm", "persona.md") }, { user_first_name: "Ada" });
+		writeFileSync(join(dir, "ar-llm", "persona.md"), "You are {{ user_nickname }}. Speak tersely.");
+		const got = resolvePromptSource({ file: join(dir, "ar-llm", "persona.md") }, { user_nickname: "Ada" });
 		assert.equal(got.text, "You are Ada. Speak tersely.");
 		assert.equal(got.warning, undefined);
 	} finally {
@@ -188,8 +220,8 @@ test("resolvePromptSource resolves a relative path against the config dir", () =
 	try {
 		process.env.PI_STT_AGENT_DIR = dir;
 		mkdirSync(join(dir, "ar-llm"), { recursive: true });
-		writeFileSync(join(dir, "ar-llm", "persona.md"), "Name: {{ user_first_name }}");
-		const got = resolvePromptSource({ file: "persona.md" }, { user_first_name: "Ada" });
+		writeFileSync(join(dir, "ar-llm", "persona.md"), "Name: {{ user_nickname }}");
+		const got = resolvePromptSource({ file: "persona.md" }, { user_nickname: "Ada" });
 		assert.equal(got.text, "Name: Ada");
 	} finally {
 		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;

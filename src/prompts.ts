@@ -19,9 +19,9 @@ export function renderPromptTemplate(template: string, values: Record<string, st
 	);
 }
 
-/** Voice model policy (backend_prompt.md). `{{ user_first_name }}` is substituted. */
-export function backendPrompt(userFirstName = "there"): string {
-	return renderPromptTemplate(read("backend.md"), { user_first_name: userFirstName });
+/** Voice model policy (backend_prompt.md). `{{ user_nickname }}` is substituted. */
+export function backendPrompt(userNickname = "user"): string {
+	return renderPromptTemplate(read("backend.md"), { user_nickname: userNickname });
 }
 
 /** Developer message at conversation start (realtime_start.md). */
