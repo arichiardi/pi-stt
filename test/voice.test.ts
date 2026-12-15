@@ -241,10 +241,9 @@ import {
 	STT_COMMAND_ACTIONS,
 	completeActions,
 	commandDescription,
-	isModeAction,
-	resolveSttAction,
 	usageHint,
 } from "../src/voice/commands.ts";
+import { isModeAction, resolveSttAction } from "../src/voice/actions.ts";
 
 test("command metadata derives from the mode table", () => {
 	assert.equal(STT_COMMAND, "stt-live");

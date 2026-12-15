@@ -70,7 +70,8 @@ import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
 import { capsLabel, parseProviderCaps, resolveModeSpec, startNote, type ProviderCaps } from "./voice/provider.ts";
 import { DelegationController } from "./voice/delegation.ts";
 import { nextView, type ViewEvent } from "./voice/state.ts";
-import { STT_COMMAND, completeActions, commandDescription, resolveSttAction, usageHint } from "./voice/commands.ts";
+import { STT_COMMAND, completeActions, commandDescription, usageHint } from "./voice/commands.ts";
+import { resolveSttAction } from "./voice/actions.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
