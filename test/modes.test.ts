@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+const { DICTATION_INSTRUCTIONS, promptLanguage } = await import("../src/prompts.ts");
+
 const {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
@@ -11,6 +13,7 @@ const {
 	modeRespondsAudio,
 	sessionUpdateFor,
 	debugSessionUpdate,
+	dictationInstructions,
 } = await import("../src/modes.ts");
 
 test("mode ids match the table and the default is dictate", () => {
@@ -118,4 +121,60 @@ test("per-mode prompt override replaces the built-in instructions", () => {
 	assert.equal(dbg, "Custom debug prompt.");
 	// Blank overrides are ignored: defaults apply.
 	assert.match(buildModeInstructions(VOICE_MODES.dictate, base, "ctx", "   "), /Dictation mode/);
+});
+
+test("dictate default names the configured language", () => {
+	const base = defaultBasePrompt("kapitan");
+	const plain = buildModeInstructions(VOICE_MODES.dictate, base, "ctx");
+	assert.match(plain, /Dictation mode/);
+	assert.ok(!/Transcribe only in/.test(plain), "no language clause without a code");
+
+	// The last argument is the raw config code, not an English name.
+	const italian = buildModeInstructions(VOICE_MODES.dictate, base, "ctx", undefined, {}, "it");
+	assert.match(italian, /Transcribe only in Italian/);
+	// The rest of the built-in instructions survive the clause.
+	assert.match(italian, /Dictation mode/);
+
+	// An unknown code degrades to the plain default: no literal token, no invented name.
+	const unknown = buildModeInstructions(VOICE_MODES.dictate, base, "ctx", undefined, {}, "zz");
+	assert.equal(unknown, plain);
+	assert.ok(!/\{\{/.test(unknown), "no unsubstituted token reaches the model");
+});
+
+test("dictationInstructions appends the clause only for a known code", () => {
+	assert.equal(dictationInstructions(), DICTATION_INSTRUCTIONS);
+	assert.ok(!/Transcribe only in/.test(dictationInstructions()));
+	assert.match(dictationInstructions("de"), /Transcribe only in German; never translate/);
+	// Case-insensitive, matching the /stt-settings command.
+	assert.match(dictationInstructions(" PT "), /Transcribe only in Portuguese/);
+	assert.equal(dictationInstructions("eng"), DICTATION_INSTRUCTIONS);
+});
+
+test("{{ language }} is substituted in a per-mode override", () => {
+	const base = defaultBasePrompt("kapitan");
+	// The token comes from the variable map built by promptLanguage().
+	const got = buildModeInstructions(
+		VOICE_MODES.dictate,
+		base,
+		"ctx",
+		"Transcribe the user's speech in {{ language }}.",
+		promptLanguage("it"),
+	);
+	assert.equal(got, "Transcribe the user's speech in Italian.");
+	// An unknown code leaves the token visible rather than blanking it.
+	const kept = buildModeInstructions(
+		VOICE_MODES.dictate,
+		base,
+		"ctx",
+		"Speech in {{ language }}.",
+		promptLanguage("zz"),
+	);
+	assert.equal(kept, "Speech in {{ language }}.");
+});
+
+test("defaultBasePrompt keeps an unknown-language token visible", () => {
+	// The persona has no {{ language }} token today; START_INSTRUCTIONS does via
+	// the caller. Substitution must not blank or duplicate text when absent.
+	assert.equal(defaultBasePrompt("kapitan"), defaultBasePrompt("kapitan", "zz"));
+	assert.match(defaultBasePrompt("kapitan", "en"), /kapitan/);
 });

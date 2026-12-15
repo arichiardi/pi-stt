@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { join } from "node:path";
 import { agentDir, settingsPath, normalizeVad, normalizeVadEngine, loadConfig, resolvePromptSource, DEFAULT_VAD, DEFAULT_PROVIDER } from "../src/config.ts";
-import { renderPromptTemplate } from "../src/prompts.ts";
+import { LANGUAGE_CODES, languageName, promptLanguage, renderPromptTemplate } from "../src/prompts.ts";
 
 test("agentDir follows PI_CODING_AGENT_DIR", () => {
 	const prev = process.env.PI_CODING_AGENT_DIR;
@@ -190,6 +190,34 @@ test("renderPromptTemplate substitutes known tokens and leaves unknown ones", ()
 	assert.equal(renderPromptTemplate("Hi {{name}} and {{ name }}", { name: "Ada" }), "Hi Ada and Ada");
 	assert.equal(renderPromptTemplate("Hi {{ name }}", {}), "Hi {{ name }}");
 	assert.equal(renderPromptTemplate("a {{x}} b {{y}}", { x: "1" }), "a 1 b {{y}}");
+});
+
+test("languageName gives the English name of a known code", () => {
+	assert.equal(languageName("en"), "English");
+	assert.equal(languageName("it"), "Italian");
+	assert.equal(languageName("pt"), "Portuguese");
+	// Codes are case- and whitespace-insensitive, as /stt-settings lowercases them.
+	assert.equal(languageName("  EN "), "English");
+});
+
+test("languageName rejects codes outside LANGUAGE_CODES", () => {
+	// Intl.DisplayNames resolves near-misses ("eng" -> "English", "xx-YY" ->
+	// "xx (YY)"); the whitelist keeps those out so a typo cannot invent a language.
+	assert.equal(languageName("eng"), undefined);
+	assert.equal(languageName("en-US"), undefined);
+	assert.equal(languageName("xx-YY"), undefined);
+	assert.equal(languageName(""), undefined);
+	assert.equal(languageName(undefined), undefined);
+	// Every documented code has a distinct name that is not the bare code.
+	const names = LANGUAGE_CODES.map((c) => languageName(c));
+	for (const name of names) assert.ok(name, "each documented code resolves to a name");
+	assert.equal(new Set(names).size, names.length, "language names are distinct");
+});
+
+test("promptLanguage supplies {{ language }} only for a known code", () => {
+	assert.deepEqual(promptLanguage("en"), { language: "English" });
+	assert.deepEqual(promptLanguage("zz"), {});
+	assert.deepEqual(promptLanguage(undefined), {});
 });
 
 test("resolvePromptSource passes inline text through", () => {

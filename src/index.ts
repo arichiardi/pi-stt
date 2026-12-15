@@ -61,7 +61,7 @@ import {
 	HANDOFF_COMPLETE_ACK,
 	finalAnswerText,
 } from "./delegation.ts";
-import { END_INSTRUCTIONS } from "./prompts.ts";
+import { END_INSTRUCTIONS, promptLanguage } from "./prompts.ts";
 import { buildStartupContext } from "./startup-context.ts";
 import { createVoiceWidget } from "./ui/widget.ts";
 import { statusText } from "./ui/status.ts";
@@ -348,15 +348,25 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// A provider `prompt` replaces the built-in persona; the startup context is
 		// appended only when the spec asks for it (unattended continues the session).
 		const userName = config.userNickname || "user";
-		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(userName);
+		// `{{ language }}` renders the English name of the configured code ("en" ->
+		// "English"); an unknown or absent code leaves the token untouched.
+		const promptVars = { user_nickname: userName, ...promptLanguage(settings.language) };
+		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(userName, settings.language);
 		const startupContext = spec.startupContext
 			? buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd)
 			: "";
 		// A per-mode override may be inline text or a `{ file }` reference (ADR 0009);
 		// resolve it here, leaving the config's raw form untouched.
-		const modePrompt = resolvePromptSource(settings.prompts?.[spec.id], { user_nickname: userName });
+		const modePrompt = resolvePromptSource(settings.prompts?.[spec.id], promptVars);
 		if (modePrompt.warning) log(`prompt: ${modePrompt.warning}`);
-		const instructions = buildModeInstructions(spec, basePrompt, startupContext, modePrompt.text);
+		const instructions = buildModeInstructions(
+			spec,
+			basePrompt,
+			startupContext,
+			modePrompt.text,
+			promptVars,
+			settings.language,
+		);
 		// The client VAD must not request a spoken response on commit when the spec
 		// does not answer (dictate).
 		const sessionSettings = spec.clientCommitResponse

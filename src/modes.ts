@@ -23,6 +23,8 @@ import {
 	DICTATION_INSTRUCTIONS,
 	START_INSTRUCTIONS,
 	backendPrompt,
+	promptLanguage,
+	renderPromptTemplate,
 } from "./prompts.ts";
 
 export type VoiceMode = "dictate" | "unattended" | "debug";
@@ -116,21 +118,45 @@ export const VOICE_MODES: Record<VoiceMode, VoiceModeSpec> = {
  * the built-in persona) plus the built-in defaults are used. A mode override
  * replaces the built-in instructions for that mode; the startup context is
  * still appended where the spec asks for it.
+ *
+ * `variables` carries the template substitutions (`user_nickname`, `language`)
+ * and is applied to every branch, so a built-in default and an override see the
+ * same tokens. `language` is the raw code from the config entry: it drives both
+ * `{{ language }}` and the dictate clause below.
+ *
+ * The dictate default gets a language clause because on an ASR-only provider the
+ * model has no other signal for which language to expect. That clause is built
+ * from the code, not from a rendered token, so an unknown code leaves the plain
+ * default instead of showing a literal `{{ language }}` to the model.
  */
 export function buildModeInstructions(
 	spec: VoiceModeSpec,
 	basePrompt: string,
 	startupContext: string,
 	modePrompt?: string,
+	variables: Record<string, string> = {},
+	language?: string,
 ): string {
+	const render = (text: string) => renderPromptTemplate(text, variables);
 	const override = modePrompt?.trim();
-	if (override) return buildInstructions(override, spec.startupContext ? startupContext : "");
-	if (spec.id === "dictate") return DICTATION_INSTRUCTIONS;
+	if (override) return buildInstructions(render(override), spec.startupContext ? startupContext : "");
+	if (spec.id === "dictate") return dictationInstructions(language);
 	if (spec.id === "debug") {
 		const how = spec.debug?.responds ? DEBUG_RESPONDS_HOW : DEBUG_TRANSCRIBE_HOW;
-		return `${basePrompt}\n\n${DEBUG_INSTRUCTIONS_BASE}${how}`;
+		return `${render(basePrompt)}\n\n${DEBUG_INSTRUCTIONS_BASE}${how}`;
 	}
-	return buildInstructions(basePrompt, spec.startupContext ? startupContext : "");
+	return buildInstructions(render(basePrompt), spec.startupContext ? startupContext : "");
+}
+
+/**
+ * The built-in dictation instructions for a language code. The clause is built
+ * here rather than as a template token, so an unknown code degrades to the plain
+ * default instead of leaving `{{ language }}` visible in a prompt the model reads.
+ */
+export function dictationInstructions(language?: string): string {
+	const name = promptLanguage(language).language;
+	if (!name) return DICTATION_INSTRUCTIONS;
+	return `${DICTATION_INSTRUCTIONS} Transcribe only in ${name}; never translate or switch to another language.`;
 }
 
 /**
@@ -169,6 +195,6 @@ export function debugSessionUpdate(spec: VoiceModeSpec): SessionUpdateOptions {
 }
 
 /** Built-in persona + realtime start policy (used when the provider has no custom prompt). */
-export function defaultBasePrompt(userNickname = "user"): string {
-	return `${backendPrompt(userNickname)}\n\n${START_INSTRUCTIONS}`;
+export function defaultBasePrompt(userNickname = "user", language?: string): string {
+	return `${backendPrompt(userNickname, language)}\n\n${renderPromptTemplate(START_INSTRUCTIONS, promptLanguage(language))}`;
 }

@@ -20,8 +20,45 @@ export function renderPromptTemplate(template: string, values: Record<string, st
 }
 
 /** Voice model policy (backend_prompt.md). `{{ user_nickname }}` is substituted. */
-export function backendPrompt(userNickname = "user"): string {
-	return renderPromptTemplate(read("backend.md"), { user_nickname: userNickname });
+export function backendPrompt(userNickname = "user", language?: string): string {
+	return renderPromptTemplate(read("backend.md"), {
+		user_nickname: userNickname,
+		...promptLanguage(language),
+	});
+}
+
+/** Language codes accepted by `/stt-settings language` and valid in stt.json. */
+export const LANGUAGE_CODES = [
+	"ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "it",
+	"ja", "ko", "nl", "pl", "pt", "sv", "tr", "zh",
+] as const;
+
+/**
+ * English names for `{{ language }}`, from the platform locale data rather than a
+ * hand-kept table. Displayed in English because these strings go into an English
+ * prompt ("Transcribe in Italian"), whatever locale the host runs.
+ */
+const displayNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/** The English name of a language code, or undefined when it is not a known code. */
+export function languageName(code?: string): string | undefined {
+	const normalized = code?.trim().toLowerCase() ?? "";
+	// `Intl.DisplayNames` resolves almost anything: "eng" yields "English" and
+	// "xx-YY" yields "xx (YY)". Only the documented codes are accepted, so an
+	// unknown value leaves `{{ language }}` untouched instead of inventing a name.
+	if (!(LANGUAGE_CODES as readonly string[]).includes(normalized)) return undefined;
+	const name = displayNames.of(normalized);
+	return name && name !== normalized ? name : undefined;
+}
+
+/**
+ * Template values for a configured language code. An unknown or absent code
+ * contributes nothing, so `{{ language }}` stays visible instead of being
+ * silently blanked (same contract as `renderPromptTemplate`).
+ */
+export function promptLanguage(language?: string): Record<string, string> {
+	const name = languageName(language);
+	return name ? { language: name } : {};
 }
 
 /** Developer message at conversation start (realtime_start.md). */
