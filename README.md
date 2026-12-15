@@ -132,6 +132,18 @@ field is omitted when unset. Set it with `/stt-settings language <code>`.
 provider persona; the startup context is appended. With a custom `prompt` you
 must re-add the `background_agent` delegation guidance if you want delegation.
 
+`prompts` overrides the system instructions for a single mode instead of the
+whole provider. Keys are mode ids (`dictate`, `unattended`, `debug`). A value
+is either inline text or `{ "file": "<path>" }`, which loads the prompt from a
+file. A `prompts[mode]` value wins over the provider `prompt`, which wins over
+the built-in default.
+
+A file path can be absolute, start with `~`, or be relative to `stt.json`
+(resolved against `<agentDir>/ar-llm/`). File content is a template:
+`{{ user_first_name }}` is replaced with the user's name; any other `{{ ... }}`
+token is left as written. If the file is missing or unreadable, the mode falls
+back to its built-in default and a warning is written to the debug log.
+
 The current AEC path uses the default PulseAudio/PipeWire devices. Explicit ALSA
 devices are rejected so playback cannot bypass the echo reference.
 
