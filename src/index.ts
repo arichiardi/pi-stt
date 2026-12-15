@@ -50,6 +50,7 @@ import {
 	activeProvider,
 	activeProviderName,
 	resolveProvider,
+	resolvePromptSource,
 	normalizeVadEngine,
 	SAMPLE_RATE,
 	type SttConfig,
@@ -346,11 +347,16 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// Session shape comes from the mode spec: instructions, modality, tools.
 		// A provider `prompt` replaces the built-in persona; the startup context is
 		// appended only when the spec asks for it (unattended continues the session).
-		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(process.env.USER || process.env.USERNAME);
+		const userName = process.env.USER || process.env.USERNAME || "there";
+		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(userName);
 		const startupContext = spec.startupContext
 			? buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd)
 			: "";
-		const instructions = buildModeInstructions(spec, basePrompt, startupContext, settings.prompts?.[spec.id]);
+		// A per-mode override may be inline text or a `{ file }` reference (ADR 0009);
+		// resolve it here, leaving the config's raw form untouched.
+		const modePrompt = resolvePromptSource(settings.prompts?.[spec.id], { user_first_name: userName });
+		if (modePrompt.warning) log(`prompt: ${modePrompt.warning}`);
+		const instructions = buildModeInstructions(spec, basePrompt, startupContext, modePrompt.text);
 		// The client VAD must not request a spoken response on commit when the spec
 		// does not answer (dictate).
 		const sessionSettings = spec.clientCommitResponse
@@ -655,7 +661,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 			`model: ${settings.model}`,
 			`prompt: ${settings.prompt?.trim() ? `custom (${settings.prompt.trim().length} chars)` : "(default persona)"}`,
 			...(Object.keys(settings.prompts ?? {}).length > 0
-				? [`prompts (per mode): ${Object.entries(settings.prompts).map(([mode, text]) => `${mode} (${text!.trim().length} chars)`).join(", ")}`]
+				? [`prompts (per mode): ${Object.entries(settings.prompts).map(([mode, src]) => `${mode} (${typeof src === "string" ? `${src.trim().length} chars` : `file ${src.file}`})`).join(", ")}`]
 				: []),
 			`vad: ${v.engine} · mode: ${v.mode} · onset ${v.onsetMs}ms · hangover ${v.hangoverMs}ms · prefill ${v.prefillMs}ms`,
 		];

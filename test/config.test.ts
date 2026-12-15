@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { join } from "node:path";
-import { agentDir, settingsPath, normalizeVad, normalizeVadEngine, loadConfig, DEFAULT_VAD, DEFAULT_PROVIDER } from "../src/config.ts";
+import { agentDir, settingsPath, normalizeVad, normalizeVadEngine, loadConfig, resolvePromptSource, DEFAULT_VAD, DEFAULT_PROVIDER } from "../src/config.ts";
+import { renderPromptTemplate } from "../src/prompts.ts";
 
 test("agentDir follows PI_CODING_AGENT_DIR", () => {
 	const prev = process.env.PI_CODING_AGENT_DIR;
@@ -132,4 +133,83 @@ test("normalizeVadEngine maps legacy aliases and rejects junk", () => {
 	assert.equal(normalizeVadEngine("fvad"), "fvad");
 	assert.equal(normalizeVadEngine("server"), "server");
 	assert.equal(normalizeVadEngine("nonsense"), undefined);
+});
+
+test("loadConfig keeps a {file} prompt reference unresolved", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-promptsfile-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "stt.json"), JSON.stringify({
+			providers: { p: { model: "m", voice: "v", prompts: { unattended: { file: "~/prompts/u.md" }, dictate: "inline" } } },
+		}));
+		const cfg = loadConfig();
+		assert.deepEqual(cfg.providers.p!.prompts, { unattended: { file: "~/prompts/u.md" }, dictate: "inline" });
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("renderPromptTemplate substitutes known tokens and leaves unknown ones", () => {
+	assert.equal(renderPromptTemplate("Hi {{ name }}", { name: "Ada" }), "Hi Ada");
+	assert.equal(renderPromptTemplate("Hi {{name}} and {{ name }}", { name: "Ada" }), "Hi Ada and Ada");
+	assert.equal(renderPromptTemplate("Hi {{ name }}", {}), "Hi {{ name }}");
+	assert.equal(renderPromptTemplate("a {{x}} b {{y}}", { x: "1" }), "a 1 b {{y}}");
+});
+
+test("resolvePromptSource passes inline text through", () => {
+	assert.deepEqual(resolvePromptSource(undefined, {}), {});
+	assert.deepEqual(resolvePromptSource("inline", {}), { text: "inline" });
+});
+
+test("resolvePromptSource reads a file and substitutes variables", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-readfile-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "persona.md"), "You are {{ user_first_name }}. Speak tersely.");
+		const got = resolvePromptSource({ file: join(dir, "ar-llm", "persona.md") }, { user_first_name: "Ada" });
+		assert.equal(got.text, "You are Ada. Speak tersely.");
+		assert.equal(got.warning, undefined);
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("resolvePromptSource resolves a relative path against the config dir", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-relpath-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		writeFileSync(join(dir, "ar-llm", "persona.md"), "Name: {{ user_first_name }}");
+		const got = resolvePromptSource({ file: "persona.md" }, { user_first_name: "Ada" });
+		assert.equal(got.text, "Name: Ada");
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("resolvePromptSource warns and returns no text for a missing file", () => {
+	const prev = process.env.PI_STT_AGENT_DIR;
+	const dir = mkdtempSync(`${tmpdir()}/pi-stt-missing-`);
+	try {
+		process.env.PI_STT_AGENT_DIR = dir;
+		mkdirSync(join(dir, "ar-llm"), { recursive: true });
+		const got = resolvePromptSource({ file: join(dir, "ar-llm", "nope.md") }, {});
+		assert.equal(got.text, undefined);
+		assert.match(got.warning, /nope\.md/);
+	} finally {
+		if (prev === undefined) delete process.env.PI_STT_AGENT_DIR;
+		else process.env.PI_STT_AGENT_DIR = prev;
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

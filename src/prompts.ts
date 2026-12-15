@@ -6,9 +6,22 @@ import { readFileSync } from "node:fs";
 
 const read = (name: string) => readFileSync(new URL(`./prompts/${name}`, import.meta.url), "utf8").trim();
 
+/**
+ * Render a prompt template by substituting `{{ key }}` tokens from a values map.
+ *
+ * Plain string substitution only: unknown tokens are left untouched, so a typo
+ * in a template stays visible instead of being silently blanked. No conditionals
+ * or loops; a system prompt needs variable substitution, not logic.
+ */
+export function renderPromptTemplate(template: string, values: Record<string, string>): string {
+	return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key: string) =>
+		Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match,
+	);
+}
+
 /** Voice model policy (backend_prompt.md). `{{ user_first_name }}` is substituted. */
 export function backendPrompt(userFirstName = "there"): string {
-	return read("backend.md").replace("{{ user_first_name }}", userFirstName);
+	return renderPromptTemplate(read("backend.md"), { user_first_name: userFirstName });
 }
 
 /** Developer message at conversation start (realtime_start.md). */

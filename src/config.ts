@@ -19,8 +19,9 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
+import { renderPromptTemplate } from "./prompts.ts";
 import { VOICE_MODE_IDS, type VoiceMode } from "./modes.ts";
 
 // ---------------------------------------------------------------------------
@@ -127,6 +128,12 @@ export const FRAME_MS = 20;
 // Provider entry types
 // ---------------------------------------------------------------------------
 
+/**
+ * A per-mode prompt override: inline text, or a path to a file whose contents
+ * (with `{{ var }}` substitution) become the override. See ADR 0009.
+ */
+export type PromptSource = string | { file: string };
+
 /** Realtime voice settings for one provider (keyed by provider name). */
 export interface SttEntry {
 	/** Realtime model ID sent to the provider. */
@@ -152,8 +159,10 @@ export interface SttEntry {
 	 * Per-mode system instructions, keyed by mode id. A per-mode entry replaces
 	 * the built-in prompt for that mode only; precedence: prompts[mode] >
 	 * provider `prompt` > built-in default. When absent, defaults are used.
+	 * A value is inline text or `{ "file": path }` (ADR 0009); a file is read
+	 * and rendered when the session starts.
 	 */
-	prompts?: Partial<Record<VoiceMode, string>>;
+	prompts?: Partial<Record<VoiceMode, PromptSource>>;
 	/** Client-side VAD settings. */
 	vad: VadSettings;
 	/** Start muted (f9 unmutes). */
@@ -180,15 +189,49 @@ export interface ResolvedProvider {
 	source: string;
 }
 
-/** Keep only known mode keys with a non-blank string value. */
-function normalizePrompts(raw?: Partial<Record<VoiceMode, string>>): { prompts?: Partial<Record<VoiceMode, string>> } {
+/** Keep only known mode keys with a non-blank inline string or `{ file }` value. */
+function normalizePrompts(
+	raw?: Partial<Record<VoiceMode, PromptSource>>,
+): { prompts?: Partial<Record<VoiceMode, PromptSource>> } {
 	if (!raw || typeof raw !== "object") return {};
-	const out: Partial<Record<VoiceMode, string>> = {};
+	const out: Partial<Record<VoiceMode, PromptSource>> = {};
 	for (const mode of VOICE_MODE_IDS) {
 		const value = raw[mode];
 		if (typeof value === "string" && value.trim()) out[mode] = value;
+		else if (value && typeof value === "object" && typeof value.file === "string" && value.file.trim())
+			out[mode] = { file: value.file };
 	}
 	return Object.keys(out).length > 0 ? { prompts: out } : {};
+}
+
+/** Resolve a prompt file path: `~`, absolute, or relative to stt.json's dir. */
+function resolvePromptFilePath(file: string): string {
+	if (file === "~") return homedir();
+	if (file.startsWith("~/")) return join(homedir(), file.slice(2));
+	if (isAbsolute(file)) return file;
+	return join(dirname(settingsPath()), file);
+}
+
+/**
+ * Resolve a per-mode prompt override to text (ADR 0009). Inline text is
+ * returned as-is; a `{ file }` value is read and rendered with the variable
+ * map. A missing or unreadable file yields a warning and no text, so the mode
+ * falls back to its built-in default.
+ */
+export function resolvePromptSource(
+	source: PromptSource | undefined,
+	variables: Record<string, string>,
+): { text?: string; warning?: string } {
+	if (source === undefined) return {};
+	if (typeof source === "string") return { text: source };
+	const path = resolvePromptFilePath(source.file);
+	let content: string;
+	try {
+		content = readFileSync(path, "utf8");
+	} catch {
+		return { warning: `prompt file not readable: ${path}` };
+	}
+	return { text: renderPromptTemplate(content, variables) };
 }
 
 export const DEFAULT_PROVIDER: SttEntry = {
