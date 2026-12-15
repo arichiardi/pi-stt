@@ -9,7 +9,7 @@
  *   listener (no tools, no audio, no response).
  * - `unattended` (experimental): the user transcript reaches the pi agent
  *   without ENTER (as a turn on ASR-only providers, as a visible session
- *   message on conversation providers); the voice model keeps the backend
+ *   message on conversation providers); the voice model runs the unattended
  *   prompt and can delegate work.
  * - `debug`: test the voice link. The user transcript prints as a mic line in
  *   the console; nothing reaches the pi session.
@@ -25,6 +25,7 @@ import {
 	backendPrompt,
 	promptLanguage,
 	renderPromptTemplate,
+	unattendedPrompt,
 } from "./prompts.ts";
 
 export type VoiceMode = "dictate" | "unattended" | "debug";
@@ -197,4 +198,19 @@ export function debugSessionUpdate(spec: VoiceModeSpec): SessionUpdateOptions {
 /** Built-in persona + realtime start policy (used when the provider has no custom prompt). */
 export function defaultBasePrompt(userNickname = "user", language?: string): string {
 	return `${backendPrompt(userNickname, language)}\n\n${renderPromptTemplate(START_INSTRUCTIONS, promptLanguage(language))}`;
+}
+
+/**
+ * The built-in instructions for a mode when the provider has no custom
+ * `prompt`. Unattended ships its own default (unattended.md, with its own
+ * language section); the other modes share the backend persona + start
+ * policy. Precedence is unchanged: prompts[mode] > provider prompt > here.
+ */
+export function modeDefaultPrompt(
+	spec: VoiceModeSpec,
+	userNickname = "user",
+	language?: string,
+): string {
+	if (spec.id === "unattended") return unattendedPrompt(userNickname, language);
+	return defaultBasePrompt(userNickname, language);
 }

@@ -14,6 +14,7 @@ const {
 	sessionUpdateFor,
 	debugSessionUpdate,
 	dictationInstructions,
+	modeDefaultPrompt,
 } = await import("../src/modes.ts");
 
 test("mode ids match the table and the default is dictate", () => {
@@ -121,6 +122,40 @@ test("per-mode prompt override replaces the built-in instructions", () => {
 	assert.equal(dbg, "Custom debug prompt.");
 	// Blank overrides are ignored: defaults apply.
 	assert.match(buildModeInstructions(VOICE_MODES.dictate, base, "ctx", "   "), /Dictation mode/);
+});
+
+test("modeDefaultPrompt picks the per-mode built-in default", () => {
+	// dictate and debug share the backend persona + start policy.
+	assert.equal(modeDefaultPrompt(VOICE_MODES.dictate), defaultBasePrompt());
+	assert.equal(modeDefaultPrompt(VOICE_MODES.debug), defaultBasePrompt());
+	// unattended ships its own prompt: no start.md, its own identity heading.
+	const un = modeDefaultPrompt(VOICE_MODES.unattended);
+	assert.match(un, /## Role & Identity/);
+	assert.doesNotMatch(un, /Realtime conversation started\./);
+	assert.doesNotMatch(un, /## Identity, tone, and role/);
+});
+
+test("unattended default substitutes nickname and language", () => {
+	const un = modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", "it");
+	assert.match(un, /kapitan's voice assistant/);
+	assert.match(un, /Always respond in Italian\.\*\* The user speaks Italian/);
+	// No code leaves the token visible, per the README warning (no fallback).
+	const bare = modeDefaultPrompt(VOICE_MODES.unattended);
+	assert.match(bare, /\{\{ language \}\}/);
+	// An unknown code does the same: never a blank or an invented language.
+	const bad = modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", "zz");
+	assert.match(bad, /\{\{ language \}\}/);
+	assert.doesNotMatch(bad, /Always respond in \./);
+});
+
+test("unattended instructions from the default keep the startup context", () => {
+	const got = buildModeInstructions(
+		VOICE_MODES.unattended,
+		modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", "it"),
+		"Working directory: /x",
+	);
+	assert.match(got, /Italian/);
+	assert.match(got, /Working directory: \/x/);
 });
 
 test("dictate default names the configured language", () => {

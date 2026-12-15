@@ -77,7 +77,7 @@ import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
 	buildModeInstructions,
-	defaultBasePrompt,
+	modeDefaultPrompt,
 	sessionUpdateFor,
 	type VoiceMode,
 	type VoiceModeSpec,
@@ -351,7 +351,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// `{{ language }}` renders the English name of the configured code ("en" ->
 		// "English"); an unknown or absent code leaves the token untouched.
 		const promptVars = { user_nickname: userName, ...promptLanguage(settings.language) };
-		const basePrompt = settings.prompt?.trim() || defaultBasePrompt(userName, settings.language);
+		const basePrompt = settings.prompt?.trim() || modeDefaultPrompt(spec, userName, settings.language);
 		const startupContext = spec.startupContext
 			? buildStartupContext(ctx.sessionManager.getBranch(), ctx.cwd)
 			: "";

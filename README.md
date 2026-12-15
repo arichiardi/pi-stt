@@ -130,10 +130,11 @@ field is omitted when unset. The value also fills `{{ language }}` in prompt
 templates with the English name of the code (`"en"` becomes `English`). Set it
 with `/stt-settings language <code>`.
 
-`prompt` replaces the system instructions sent to the model for that provider
-(the default is the backend agent prompt + realtime persona). Use a short
-provider persona; the startup context is appended. With a custom `prompt` you
-must re-add the `background_agent` delegation guidance if you want delegation.
+`prompt` replaces the system instructions sent to the model for that provider.
+The built-in default is the unattended prompt for `unattended` and the backend
+agent prompt + realtime persona for the other modes. Use a short provider
+persona; the startup context is appended. With a custom `prompt` you must
+re-add the `background_agent` delegation guidance if you want delegation.
 
 `prompts` overrides the system instructions for a single mode instead of the
 whole provider. Keys are mode ids (`dictate`, `unattended`, `debug`). A value

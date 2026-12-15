@@ -182,7 +182,7 @@ const backgroundAgent = (callId: string, prompt: string) => ({
 const messagesOf = (socket: { sent: any[] }) =>
 	socket.sent.filter((e) => e.type !== "session.update" && e.item?.role !== "developer");
 
-test("unattended start sends the backend prompt, with realtime_start in instructions and no developer item", async () => {
+test("unattended start sends the unattended prompt, with startup context in instructions and no developer item", async () => {
 	const env = setup([
 		{ type: "message", message: { role: "user", content: "corrige o teste do parser" } },
 		{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "feito" }] } },
@@ -190,10 +190,12 @@ test("unattended start sends the backend prompt, with realtime_start in instruct
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
 	await flush();
 	const update = env.socket.sent.find((e) => e.type === "session.update");
-	assert.match(update.session.instructions, /## Identity, tone, and role/);
+	assert.match(update.session.instructions, /## Role & Identity/);
 	assert.match(update.session.instructions, /Working directory: \/work\/projeto/);
 	assert.match(update.session.instructions, /\[USER\] corrige o teste do parser/);
-	assert.match(update.session.instructions, /Realtime conversation started\./);
+	// No language in the test config: the token stays visible, per the README warning.
+	assert.match(update.session.instructions, /Always respond in \{\{ language \}\}\.\*\* The user speaks \{\{ language \}\}/);
+	assert.doesNotMatch(update.session.instructions, /Realtime conversation started\./);
 	// the API rejects an item with role developer in a realtime session
 	assert.equal(env.socket.sent.find((e) => e.item?.role === "developer"), undefined);
 });

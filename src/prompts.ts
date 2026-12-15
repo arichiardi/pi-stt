@@ -27,6 +27,14 @@ export function backendPrompt(userNickname = "user", language?: string): string 
 	});
 }
 
+/** Unattended-mode default (unattended.md). `{{ user_nickname }}` and `{{ language }}` are substituted. */
+export function unattendedPrompt(userNickname = "user", language?: string): string {
+	return renderPromptTemplate(read("unattended.md"), {
+		user_nickname: userNickname,
+		...promptLanguage(language),
+	});
+}
+
 /** Language codes accepted by `/stt-settings language` and valid in stt.json. */
 export const LANGUAGE_CODES = [
 	"ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "it",
