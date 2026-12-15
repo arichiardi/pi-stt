@@ -127,8 +127,10 @@ OpenAI-only; other providers show it as text.
 It is sent as `audio.output.language` and `audio.input.transcription.language`.
 llama.cpp/LFM3 uses it to pick the reply language; OpenAI derives it and the
 field is omitted when unset. The value also fills `{{ language }}` in prompt
-templates with the English name of the code (`"en"` becomes `English`). Set it
-with `/stt-settings language <code>`.
+templates with the English name of the code (`"en"` becomes `English`), and
+the built-in defaults use it directly: dictate gets a transcription clause
+and unattended gets a language section when the code is set. Set it with
+`/stt-settings language <code>`.
 
 `prompt` replaces the system instructions sent to the model for that provider.
 The built-in default is the unattended prompt for `unattended` and the backend

@@ -135,17 +135,18 @@ test("modeDefaultPrompt picks the per-mode built-in default", () => {
 	assert.doesNotMatch(un, /## Identity, tone, and role/);
 });
 
-test("unattended default substitutes nickname and language", () => {
+test("unattended default appends the language section only for a known code", () => {
 	const un = modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", "it");
 	assert.match(un, /kapitan's voice assistant/);
+	assert.match(un, /## Language & Length/);
 	assert.match(un, /Always respond in Italian\.\*\* The user speaks Italian/);
-	// No code leaves the token visible, per the README warning (no fallback).
-	const bare = modeDefaultPrompt(VOICE_MODES.unattended);
-	assert.match(bare, /\{\{ language \}\}/);
-	// An unknown code does the same: never a blank or an invented language.
-	const bad = modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", "zz");
-	assert.match(bad, /\{\{ language \}\}/);
-	assert.doesNotMatch(bad, /Always respond in \./);
+	// Unset or unknown: no section, no token, no invented language.
+	for (const code of [undefined, "zz"] as const) {
+		const bare = modeDefaultPrompt(VOICE_MODES.unattended, "kapitan", code);
+		assert.doesNotMatch(bare, /## Language & Length/);
+		assert.doesNotMatch(bare, /\{\{ language \}\}/);
+		assert.doesNotMatch(bare, /Always respond in \./);
+	}
 });
 
 test("unattended instructions from the default keep the startup context", () => {

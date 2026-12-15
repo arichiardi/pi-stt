@@ -193,8 +193,8 @@ test("unattended start sends the unattended prompt, with startup context in inst
 	assert.match(update.session.instructions, /## Role & Identity/);
 	assert.match(update.session.instructions, /Working directory: \/work\/projeto/);
 	assert.match(update.session.instructions, /\[USER\] corrige o teste do parser/);
-	// No language in the test config: the token stays visible, per the README warning.
-	assert.match(update.session.instructions, /Always respond in \{\{ language \}\}\.\*\* The user speaks \{\{ language \}\}/);
+	// No language in the test config: the default carries no language section.
+	assert.doesNotMatch(update.session.instructions, /## Language & Length/);
 	assert.doesNotMatch(update.session.instructions, /Realtime conversation started\./);
 	// the API rejects an item with role developer in a realtime session
 	assert.equal(env.socket.sent.find((e) => e.item?.role === "developer"), undefined);
