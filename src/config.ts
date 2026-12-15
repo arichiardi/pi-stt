@@ -307,7 +307,7 @@ export function loadConfig(): SttConfig {
 
 export function saveConfig(config: SttConfig): void {
 	mkdirSync(join(agentDir(), "ar-llm"), { recursive: true });
-	writeFileSync(settingsPath(), `${JSON.stringify(config, null, "\t")}\n`, "utf8");
+	writeFileSync(settingsPath(), `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 
 // ---------------------------------------------------------------------------
