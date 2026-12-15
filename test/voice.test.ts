@@ -242,6 +242,7 @@ import {
 	completeActions,
 	commandDescription,
 	isModeAction,
+	resolveSttAction,
 	usageHint,
 } from "../src/voice/commands.ts";
 
@@ -267,4 +268,20 @@ test("command metadata derives from the mode table", () => {
 		usageHint("nope"),
 		"/stt-live nope: use start, dictate, unattended, debug, stop, mute, unmute, or status (see /stt-settings)",
 	);
+});
+
+test("resolveSttAction: start when idle, toggle-stop when active", () => {
+	// Idle: bare/start and mode arguments start; other actions are not lifecycle.
+	assert.deepEqual(resolveSttAction(undefined, false), { kind: "start" });
+	assert.deepEqual(resolveSttAction("  ", false), { kind: "start" });
+	assert.deepEqual(resolveSttAction("START", false), { kind: "start" });
+	assert.deepEqual(resolveSttAction("dictate", false), { kind: "start", mode: "dictate" });
+	assert.deepEqual(resolveSttAction("unattended", false), { kind: "start", mode: "unattended" });
+	assert.deepEqual(resolveSttAction("stop", false), { kind: "stop" });
+	// Active: everything except the dedicated actions is the toggle-stop.
+	assert.deepEqual(resolveSttAction(undefined, true), { kind: "stop" });
+	assert.deepEqual(resolveSttAction("start", true), { kind: "stop" });
+	assert.deepEqual(resolveSttAction("dictate", true), { kind: "stop" });
+	assert.deepEqual(resolveSttAction("unattended", true), { kind: "stop" });
+	assert.deepEqual(resolveSttAction("STOP", true), { kind: "stop" });
 });

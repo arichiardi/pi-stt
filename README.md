@@ -48,10 +48,10 @@ To update an existing npm install, run `pi update --extensions`.
 
 | Command / key | Effect |
 |---|---|
-| `/stt-live` or `/stt-live start` or `/stt-live dictate` | start the session in dictation mode (idempotent): your words land in the editor, ENTER sends them as a normal turn |
+| `/stt-live` or `/stt-live start` or `/stt-live dictate` | start the session in dictation mode: your words land in the editor, ENTER sends them as a normal turn |
 | `/stt-live unattended` | start in **unattended (experimental)** mode: your words appear in the session and reach the agent automatically, no ENTER; the voice model can delegate work |
 | `/stt-live debug` | start a test session (voice link only): your transcript prints in the console, nothing reaches the pi session |
-| `/stt-live stop` | end the session and release mic/player |
+| `/stt-live stop` | end the session and release mic/player; while a session is active, any other `/stt-live` argument toggles it off instead of restarting |
 | `/stt-live mute` / `unmute` | microphone (does not affect playback) |
 | `f9` | toggle mute |
 | `/stt-live settings` | choose the voice; ↑↓ plays a preview (sample is generated once and cached in `<agentDir>/voice/previews/`) (applies to the next session) |
@@ -270,8 +270,9 @@ speech → agent task → spoken answer.
   buffer remains at close.
 - Without an OpenAI key, `/stt-live` warns and opens no session - there is no local
   fallback.
-- The session keeps the microphone open until `/stt-live stop`, which
-  consumes audio even in silence.
+- The session keeps the microphone open until it stops: `/stt-live stop` (or
+  repeating `/stt-live`, which toggles an active session off), which consumes
+  audio even in silence.
 
 ## Origin and attribution
 

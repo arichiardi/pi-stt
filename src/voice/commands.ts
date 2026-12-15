@@ -1,13 +1,13 @@
 /**
- * `/stt-live` command metadata, derived from the mode table.
+ * `/stt-live` command metadata and action parsing, derived from the mode table.
  *
- * The action list, argument completions, description, and usage hint are
- * computed from `VOICE_MODES`; adding a mode extends the command with no
- * changes here. The action handlers live in index.ts (they close over the
- * session state).
+ * The action list, argument completions, description, usage hint, and the
+ * start/stop decision are computed from `VOICE_MODES`; adding a mode extends
+ * the command with no changes here. The action handlers live in index.ts
+ * (they close over the session state).
  */
 
-import { VOICE_MODES, VOICE_MODE_IDS } from "../modes.ts";
+import { VOICE_MODES, VOICE_MODE_IDS, type VoiceMode } from "../modes.ts";
 
 export const STT_COMMAND = "stt-live";
 
@@ -20,6 +20,25 @@ export const STT_COMMAND_ACTIONS: readonly string[] = ["start", ...VOICE_MODE_ID
 /** True when the argument selects a session mode. */
 export function isModeAction(action: string): action is (typeof VOICE_MODE_IDS)[number] {
 	return (VOICE_MODE_IDS as readonly string[]).includes(action);
+}
+
+/** The two lifecycle actions, resolved from the command argument. */
+export type SttLifecycle =
+	/** A session should start in the default or named mode. */
+	| { kind: "start"; mode?: VoiceMode }
+	/** An active session should stop. */
+	| { kind: "stop" };
+
+/**
+ * Resolve a `/stt-live` argument into start or stop. A bare call, `start`, or
+ * a mode action starts a session (in the given mode); `stop` stops it. When a
+ * session is already active, every argument becomes the toggle-stop.
+ */
+export function resolveSttAction(args: string | undefined, active: boolean): SttLifecycle {
+	const action = (args || "").trim().toLowerCase();
+	if (action === "stop") return { kind: "stop" };
+	if (active) return { kind: "stop" }; // toggle: a bare call or any mode restarts only from idle
+	return isModeAction(action) ? { kind: "start", mode: action } : { kind: "start" };
 }
 
 /** Argument completions for the given prefix. */

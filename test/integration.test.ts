@@ -64,20 +64,27 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 let savedKey: string | undefined;
 let savedAgentDir: string | undefined;
+let savedSttDir: string | undefined;
 let agentDirTemp: string | undefined;
 beforeEach(() => {
 	savedKey = process.env.OPENAI_API_KEY;
 	process.env.OPENAI_API_KEY = "sk-test-redacted";
 	// Isolate config: point agentDir at an empty temp dir so the real stt.json is not read.
 	savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+	savedSttDir = process.env.PI_STT_AGENT_DIR;
 	agentDirTemp = mkdtempSync(`${tmpdir()}/pi-stt-test-`);
 	process.env.PI_CODING_AGENT_DIR = agentDirTemp;
+	// `PI_STT_AGENT_DIR` wins over the pi dir; clear it so a stray env (or a
+	// leaked debugEnv) cannot point the config at the real stt.json.
+	delete process.env.PI_STT_AGENT_DIR;
 });
 afterEach(() => {
 	if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
 	else process.env.OPENAI_API_KEY = savedKey;
 	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+	if (savedSttDir === undefined) delete process.env.PI_STT_AGENT_DIR;
+	else process.env.PI_STT_AGENT_DIR = savedSttDir;
 	if (agentDirTemp) rmSync(agentDirTemp, { recursive: true, force: true });
 	agentDirTemp = undefined;
 });
@@ -284,13 +291,36 @@ test("dictate (default): speech lands in the editor, nothing reaches pi", async 
 	assert.ok(!env.socket.sent.some((e) => e.type === "response.create"), "dictate: never answers");
 });
 
-test("starting a mode with an active session asks to stop first", async () => {
+test("a bare /stt-live while active stops the session (toggle)", async () => {
+	const env = setup();
+	await startVoice(env);
+	await env.pi.command("stt-live").handler("", env.ctx);
+	assert.ok(
+		env.notified.some(([m, level]) => level === "info" && /voice session stopped/.test(m)),
+		"notifies the stop",
+	);
+	// After the teardown nothing routes: a late server event is dropped.
+	env.server(transcript("late after stop"));
+	assert.equal(env.pi.custom.length, 0, "nothing reaches pi after the stop");
+	assert.equal(env.ctx.ui.editorText, "", "no transcript routing after stop");
+});
+
+test("a mode argument while active stops instead of restarting", async () => {
 	const env = setup();
 	await startVoice(env);
 	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	assert.ok(
+		env.notified.some(([m, level]) => level === "info" && /voice session stopped/.test(m)),
+		"the toggle stops the current dictate session",
+	);
+	assert.ok(
+		env.notified.some(([m, level]) => level === "info" && /stopped/.test(m)),
+		"the toggle stops the current dictate session",
+	);
+	const update = env.socket.sent.find((e) => e.type === "session.update");
+	assert.match(update.session.instructions, /Dictation mode/, "no unattended session was started");
 	env.server(transcript("hello"));
-	assert.equal(env.pi.custom.length, 0, "session stays in dictate");
-	assert.equal(env.ctx.ui.editorText, "hello");
+	assert.equal(env.pi.custom.length, 0, "nothing reaches pi after the stop");
 });
 
 test("debug opens a transcription session: the user's words come back as a mic line", async () => {

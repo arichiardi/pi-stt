@@ -339,6 +339,7 @@ export class RealtimeSession {
 	}
 
 	private handleMessage(data: string): void {
+		if (this.state === "closed") return; // a stale socket event after teardown
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(data);

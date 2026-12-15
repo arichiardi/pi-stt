@@ -15,6 +15,7 @@
  *   agent automatically, no ENTER; the voice model can delegate work.
  *   debug      - test the voice link: your transcript prints in the console,
  *   nothing reaches the pi session (upstream /v1/realtime only).
+ *   stop       - end the session; a bare `/stt-live` toggles it off when active.
  * Other commands: /stt-live [stop|mute|unmute|status]
  *                 /stt-provider - switch the active profile.
  * Shortcut: f9 - mute/unmute the microphone.
@@ -69,7 +70,7 @@ import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
 import { capsLabel, parseProviderCaps, resolveModeSpec, startNote, type ProviderCaps } from "./voice/provider.ts";
 import { DelegationController } from "./voice/delegation.ts";
 import { nextView, type ViewEvent } from "./voice/state.ts";
-import { STT_COMMAND, completeActions, commandDescription, isModeAction, usageHint } from "./voice/commands.ts";
+import { STT_COMMAND, completeActions, commandDescription, resolveSttAction, usageHint } from "./voice/commands.ts";
 import {
 	DEFAULT_VOICE_MODE,
 	VOICE_MODES,
@@ -279,10 +280,7 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 	}
 
 	async function start(ctx: ExtensionContext, opts: { mode?: VoiceMode } = {}) {
-		if (active()) {
-			ctx.ui.notify("voice session already active — /stt-live stop to end it", "info");
-			return;
-		}
+		if (active()) return; // the command resolves an active session to stop
 		spec = VOICE_MODES[opts.mode ?? DEFAULT_VOICE_MODE];
 
 		// Reload config to pick up any provider changes.
@@ -583,28 +581,26 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		getArgumentCompletions: completeActions,
 		handler: async (args, ctx) => {
 			const action = (args || "").trim().toLowerCase();
-			if (action === "" || action === "start") {
-				await start(ctx);
+			// Start/stop comes from the pure resolver (voice/commands.ts): an active
+			// session turns a bare call or a mode argument into the toggle-stop.
+			const lifecycle = resolveSttAction(args, active());
+			if (lifecycle.kind === "start") {
+				await start(ctx, { mode: lifecycle.mode });
 				return;
 			}
-			if (isModeAction(action)) {
-				if (active()) {
-					ctx.ui.notify(`stop the current session first (/stt-live stop), then /stt-live ${action}`, "warning");
+			// Stop: explicit `stop`, or any argument while a session is active
+			// (the resolver turns that into the toggle-stop).
+			if (lifecycle.kind === "stop") {
+				if (!active()) {
+					await echoCleanup.flush().catch(() => ctx.ui.notify("failed to release AEC module", "warning"));
+					ctx.ui.notify("no active voice session", "info");
 					return;
 				}
-				await start(ctx, { mode: action });
+				teardown(undefined, ctx);
+				ctx.ui.notify("voice session stopped", "info");
 				return;
 			}
 			switch (action) {
-				case "stop":
-					if (!active()) {
-						await echoCleanup.flush().catch(() => ctx.ui.notify("failed to release AEC module", "warning"));
-						ctx.ui.notify("no active voice session", "info");
-						return;
-					}
-					teardown(undefined, ctx);
-					ctx.ui.notify("voice session stopped", "info");
-					return;
 				case "mute":
 				case "unmute":
 					if (!active()) {
