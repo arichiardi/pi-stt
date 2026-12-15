@@ -126,7 +126,9 @@ OpenAI-only; other providers show it as text.
 `language` is the spoken reply language (BCP-47: `en`, `pt`, `es`, `zh`, ...).
 It is sent as `audio.output.language` and `audio.input.transcription.language`.
 llama.cpp/LFM3 uses it to pick the reply language; OpenAI derives it and the
-field is omitted when unset. Set it with `/stt-settings language <code>`.
+field is omitted when unset. The value also fills `{{ language }}` in prompt
+templates with the English name of the code (`"en"` becomes `English`). Set it
+with `/stt-settings language <code>`.
 
 `prompt` replaces the system instructions sent to the model for that provider
 (the default is the backend agent prompt + realtime persona). Use a short
@@ -140,10 +142,19 @@ file. A `prompts[mode]` value wins over the provider `prompt`, which wins over
 the built-in default.
 
 A file path can be absolute, start with `~`, or be relative to `stt.json`
-(resolved against `<agentDir>/ar-llm/`). File content is a template:
-`{{ user_nickname }}` is replaced with the user's nickname; any other `{{ ... }}`
-token is left as written. If the file is missing or unreadable, the mode falls
-back to its built-in default and a warning is written to the debug log.
+(resolved against `<agentDir>/ar-llm/`). Prompt content is a template:
+`{{ user_nickname }}` is replaced with the user's nickname, and `{{ language }}`
+is replaced with the English name of the provider `language` code. Any other
+`{{ ... }}` token is left as written. If the file is missing or unreadable, the
+mode falls back to its built-in default and a warning is written to the debug
+log.
+
+> [!WARNING]
+> `{{ language }}` substitutes only when the provider entry has `language`
+> set. Without it, the token stays as literal text in the prompt the model
+> receives, for example `Always respond in {{ language }}.`. Unknown codes
+> (outside the `/stt-settings` list) behave the same. Set `language` in the
+> provider entry or with `/stt-settings language <code>`.
 
 `userNickname` sits at the top level of `stt.json` (not per-provider) and fills
 `{{ user_nickname }}` in prompt templates. When blank or unset, the literal
