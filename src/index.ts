@@ -416,8 +416,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		// A conversation session the gateway cannot transcribe (it dropped the
 		// input-transcription field from its echo). The model may still ASR
 		// fine in a transcription session (e.g. LFM3 with a "Perform ASR"
-		// prompt), so dictate calmly falls back; unattended degrades - the
-		// model answers, but the user's words never reach the agent.
+		// prompt), so dictate calmly falls back; unattended routes the user's
+		// words as an agent turn (resolveModeSpec), since the voice model
+		// cannot run the conversation.
 		if (caps.inputTranscript === false && (spec.id === "dictate" || spec.id === "unattended")) {
 			if (spec.id === "dictate") {
 				current.updateSession({ sessionType: "transcription", withTools: false, createResponse: false });
@@ -427,9 +428,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					"info",
 				);
 			} else {
-				log("unattended: echo has no input transcription; the user's words will not reach the agent");
+				log("unattended: echo has no input transcription; the user's words route as an agent turn");
 				ctx.ui.notify(
-					`unattended: ${caps.model || "this model"} is not a speech-to-text (ASR) model, so your words do not reach the agent.`,
+					`unattended: the session for ${caps.model || "this model"} has no input transcription; your words reach the agent as a turn.`,
 					"warning",
 				);
 			}

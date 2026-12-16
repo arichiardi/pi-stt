@@ -652,10 +652,14 @@ test("unattended on a conversation gateway without audio output requests text re
 	const createIdx = types.indexOf("response.create");
 	assert.ok(commitIdx >= 0, "commit sent");
 	assert.ok(createIdx > commitIdx, "response.create after the commit");
-	// both notifications are shown: the words do not reach the agent, and the
-	// model answers in text only
-	assert.ok(env.notified.some(([m, level]) => level === "warning" && /is not a speech-to-text/.test(m)));
+	// the words reach the agent as a turn (the session has no input
+	// transcription), and the model answers in text only
+	assert.ok(env.notified.some(([m, level]) => level === "warning" && /no input transcription/.test(m)));
 	assert.ok(env.notified.some(([m, level]) => level === "info" && /answers in text only/.test(m)));
+	env.server(transcript("explain the audio module"));
+	assert.equal(env.pi.custom.length, 1, "the transcript triggers an agent turn");
+	assert.equal(env.pi.custom[0].message.content, "[USER] explain the audio module");
+	assert.deepEqual(env.pi.custom[0].options, { triggerTurn: true });
 });
 
 test("vad off (default): no commit, appends continue (regression)", async () => {

@@ -89,6 +89,13 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 		if (spec.id === "debug" && spec.debug?.responds) {
 			return { ...spec, agentTranscript: "entry" };
 		}
+		// A conversation session without input transcription cannot run the
+		// voice model as the unattended responder (ADR 0010): the user's words
+		// become the agent turn themselves, the hands-free path a
+		// transcription session already uses.
+		if (spec.id === "unattended" && caps.inputTranscript === false) {
+			return { ...spec, userTranscript: "turn" };
+		}
 		return spec;
 	}
 	return {

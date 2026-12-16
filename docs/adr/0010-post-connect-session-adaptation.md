@@ -17,8 +17,9 @@ Three mismatches have shown up:
 - A conversation echo without the input-transcription field: the gateway
   cannot return the user's words in a conversation session. Dictate
   re-requests a transcription session (the first, un-documented
-  adaptation); unattended degrades (the model answers, but the words never
-  reach the agent).
+  adaptation); unattended routes the user's words as an agent turn, since
+  the voice model cannot run the conversation (before, the words were a
+  visible message only and nothing acted on them).
 - A conversation echo without `audio.output`: the model cannot generate
   audio, yet the default `output_modalities` is `["audio"]`, so every
   `response.create` fails with "the model cannot generate audio"
@@ -34,7 +35,10 @@ The adaptation is a data step. `resolveSessionAdaptation(spec, caps)` in
 `undefined`. index.ts stays glue: it applies the side effects
 (`updateSession`, `log`, `notify`). Modes that never respond by voice
 (dictate, debug) are exempt: their session shape already asks for what the
-model can do.
+model can do. The degraded conversation session also adjusts the unattended
+spec in `resolveModeSpec`: the user's transcript routes to the agent as a
+turn (`userTranscript: "turn"`), the hands-free path a transcription
+session already uses.
 
 - A conversation echo without `audio.output` re-requests the session with
   `output_modalities: ["text"]`. The model answers in text (routed as a

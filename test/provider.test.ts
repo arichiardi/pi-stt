@@ -139,6 +139,32 @@ test("resolution: unattended on a transcription echo with audio output stays sil
 	assert.equal(un.userTranscript, "turn");
 });
 
+test("resolution: unattended words become a turn when the echo has no input transcription", () => {
+	// higgs-audio-v3-stt conversation echo: `audio.input` present,
+	// `transcription` dropped. The voice model cannot run the conversation,
+	// so the words become the agent turn (the voxtral path).
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "bosonai/higgs-audio-v3-stt",
+		audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null } },
+	});
+	const un = resolveModeSpec(VOICE_MODES.unattended, caps);
+	assert.equal(un.userTranscript, "turn");
+	// the mode table stays untouched
+	assert.equal(VOICE_MODES.unattended.userTranscript, "session");
+});
+
+test("resolution: unattended keeps the session target when the echo has input transcription", () => {
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "m",
+		audio: { input: { transcription: {} } },
+	});
+	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps).userTranscript, "session");
+	// an echo without `audio.input` at all leaves the capability unknown
+	assert.equal(resolveModeSpec(VOICE_MODES.unattended, parseProviderCaps({ type: "realtime", model: "m" })).userTranscript, "session");
+});
+
 test("resolution: dictate on a transcription session keeps the editor target", () => {
 	const caps = parseProviderCaps({ type: "transcription" });
 	const d = resolveModeSpec(VOICE_MODES.dictate, caps);
