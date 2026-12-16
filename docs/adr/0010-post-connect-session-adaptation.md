@@ -1,7 +1,8 @@
 # ADR 0010 - Post-connect session adaptation
 
 **Status:** accepted. Builds on ADR 0006 (provider capability detection)
-and ADR 0005 (data-driven mode table).
+and ADR 0005 (data-driven mode table). Per-model behavior on the
+pelagic-ai gateway: ADR 0011 (voice model matrix).
 
 ## Context
 

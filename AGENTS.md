@@ -47,7 +47,7 @@ as drive-by changes.
   using the injected `scriptedScorer` pattern in `test/vad.test.ts`.
 - New mode → `VOICE_MODES` entry in `src/modes.ts` + tests in
   `test/modes.test.ts`.
-- Significant design decisions → new ADR in `docs/adr/` (next number: 0011).
+- Significant design decisions → new ADR in `docs/adr/` (next number: 0012).
 
 ## Testing rules
 
