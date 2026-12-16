@@ -31,6 +31,9 @@
 	],
 	"license": "MIT",
 	"type": "module",
+	"publishConfig": {
+		"access": "public"
+	},
 	"files": [
 		"src",
 		"README.md",

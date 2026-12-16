@@ -1,4 +1,4 @@
-# Makefile for @ar-llm/pi-stt (same staged workflow as the ar-llm monorepo).
+# Makefile for @ar-llm/pi-stt.
 #
 # Development:
 #   make test        - run the test suite (node --test)
@@ -7,16 +7,20 @@
 #                      local pi types); the test suite is the source of truth
 #   make pack        - dry-run pack (npm pack --dry-run)
 #
-# Publishing (staged workflow - the final approval requires 2FA):
+# Publishing (prompts for 2FA):
 #   1. Bump the version in package.json
-#   2. make publish              - stages the package, prints the stage ID
-#   3. npm stage approve <id>    <- HUMAN ONLY, requires a 2FA token
+#   2. make publish              - publishes to npm (access is public via
+#                                  publishConfig in package.json)
+#
+# Note: `npm stage publish` was tried first and the registry rejects it for
+# this account (402 "You must sign up for private packages"), so this
+# package publishes with the plain flow.
 #
 # Run `make help` for the full target list.
 
 NAME := @ar-llm/pi-stt
 
-.PHONY: help test test-watch typecheck pack publish stage-list
+.PHONY: help test test-watch typecheck pack publish
 
 help: ## Show available targets
 	@echo "Available targets:"
@@ -38,13 +42,10 @@ pack: ## Dry-run pack
 stage-list: ## List all staged packages awaiting approval
 	npm stage list
 
-# Stages the package, then lists its stage ID so you can copy-paste it into
-# `npm stage approve <id>` (human + 2FA).
-# Remember to bump the version in package.json first!
-publish: ## Stage the package for publishing (then approve with 2FA)
-	@echo "==> Staging $(NAME)"
-	@npm stage publish
+# Publishes to npm with the public access from publishConfig. Remembers the
+# 2FA prompt; remember to bump the version in package.json first!
+publish: ## Publish the package to npm (2FA prompt)
+	@echo "==> Publishing $(NAME) to npm"
+	@npm publish
 	@echo
-	@echo "Stage ID for $(NAME):"
-	@npm stage list $(NAME)
-	@echo "==> Next step:  npm stage approve <stage-id>   (requires 2FA)"
+	@echo "==> Verify:  npm view $(NAME) version"
