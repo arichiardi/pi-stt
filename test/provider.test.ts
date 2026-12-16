@@ -141,8 +141,10 @@ test("resolution: unattended on a transcription echo with audio output stays sil
 
 test("resolution: unattended words become a turn when the echo has no input transcription", () => {
 	// higgs-audio-v3-stt conversation echo: `audio.input` present,
-	// `transcription` dropped. The voice model cannot run the conversation,
-	// so the words become the agent turn (the voxtral path).
+	// `transcription` dropped, no `audio.output`. The server only transcribes
+	// committed audio in a transcription session, and the model cannot
+	// mediate, so the spec resolves like a transcription session and the
+	// session is re-requested (the voxtral path).
 	const caps = parseProviderCaps({
 		type: "realtime",
 		model: "bosonai/higgs-audio-v3-stt",
@@ -150,8 +152,22 @@ test("resolution: unattended words become a turn when the echo has no input tran
 	});
 	const un = resolveModeSpec(VOICE_MODES.unattended, caps);
 	assert.equal(un.userTranscript, "turn");
+	assert.equal(un.clientCommitResponse, false);
+	assert.equal(un.announcePrompts, false);
 	// the mode table stays untouched
 	assert.equal(VOICE_MODES.unattended.userTranscript, "session");
+	assert.equal(VOICE_MODES.unattended.clientCommitResponse, true);
+});
+
+test("resolution: unattended on a speaking echo without input transcription stays as is", () => {
+	// LFM3: the model hears the audio directly and mediates; the words never
+	// arrive as a transcript, so nothing routes as a turn (ADR 0011).
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "liquid/LFM3-Audio-2B",
+		audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null }, output: { format: {} } },
+	});
+	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps), VOICE_MODES.unattended);
 });
 
 test("resolution: unattended keeps the session target when the echo has input transcription", () => {
@@ -216,7 +232,27 @@ test("adaptation: a speaking ASR echo is silent for modes that never answer", ()
 	assert.equal(resolveSessionAdaptation(VOICE_MODES.debug, caps), undefined);
 });
 
+test("adaptation: unattended on a silent echo without input transcription re-requests a transcription session", () => {
+	// higgs-audio-v3-stt conversation echo: `audio.input` present, `transcription`
+	// dropped, no `audio.output`. The server only ASRs committed audio in a
+	// transcription session, so the session is re-requested (the voxtral
+	// path); the text-only re-request would undo it and is not sent.
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "bosonai/higgs-audio-v3-stt",
+		audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null } },
+	});
+	const a = resolveSessionAdaptation(VOICE_MODES.unattended, caps);
+	assert.deepEqual(a?.request, { sessionType: "transcription", withTools: false, createResponse: false });
+	assert.match(a?.log ?? "", /transcription session/);
+	assert.equal(a?.note?.level, "info");
+	assert.match(a?.note?.message ?? "", /as a turn/);
+});
+
 test("adaptation: unattended on a silent conversation echo re-requests text output", () => {
+	// A gateway that echoes no `audio.input` at all leaves the input
+	// transcription unknown: there is no way to know the session cannot
+	// transcribe, so the session stays a conversation with text output.
 	const caps = parseProviderCaps({ type: "realtime", model: "bosonai/higgs-audio-v3-stt" });
 	const a = resolveSessionAdaptation(VOICE_MODES.unattended, caps);
 	assert.deepEqual(a?.request, { outputModalities: ["text"] });
@@ -229,6 +265,19 @@ test("adaptation: a silent conversation echo is unchanged for non-audio modes", 
 	const caps = parseProviderCaps({ type: "realtime", model: "m" });
 	assert.equal(resolveSessionAdaptation(VOICE_MODES.dictate, caps), undefined, "dictate already asks for text");
 	assert.equal(resolveSessionAdaptation(VOICE_MODES.debug, caps), undefined, "debug never speaks");
+});
+
+test("adaptation: the transcription re-request does not double-fire for non-unattended modes", () => {
+	// The higgs echo (conversation, no audio output, input transcription
+	// dropped): dictate's re-request lives in the glue (index.ts) and the
+	// adaptation must not issue a second one.
+	const caps = parseProviderCaps({
+		type: "realtime",
+		model: "bosonai/higgs-audio-v3-stt",
+		audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null } },
+	});
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.dictate, caps), undefined);
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.debug, caps), undefined);
 });
 
 test("adaptation: a speaking conversation echo needs no adaptation", () => {

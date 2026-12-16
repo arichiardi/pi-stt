@@ -414,11 +414,14 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 		spec = resolveModeSpec(spec, caps);
 		current.setCommitResponse(spec.clientCommitResponse);
 		// A conversation session the gateway cannot transcribe (it dropped the
-		// input-transcription field from its echo). The model may still ASR
-		// fine in a transcription session (e.g. LFM3 with a "Perform ASR"
-		// prompt), so dictate calmly falls back; unattended routes the user's
-		// words as an agent turn (resolveModeSpec), since the voice model
-		// cannot run the conversation.
+		// input-transcription field from its echo). The server only ASRs
+		// committed audio in a transcription session, so the field is absent
+		// from every conversation echo: dictate re-requests a transcription
+		// session (the model may still ASR fine there, e.g. LFM3 with a
+		// "Perform ASR" prompt); unattended splits on `speaks` - a non-speaking
+		// model (higgs) is re-requested as a transcription session by the
+		// adaptation below, a speaking model (LFM3) hears the audio directly
+		// and mediates (ADR 0011).
 		if (caps.inputTranscript === false && (spec.id === "dictate" || spec.id === "unattended")) {
 			if (spec.id === "dictate") {
 				current.updateSession({ sessionType: "transcription", withTools: false, createResponse: false });
@@ -427,10 +430,10 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					`dictate: ${caps.model || "this model"} is not a speech-to-text (ASR) model. pi-stt adapts it for this session, so your words are still transcribed.`,
 					"info",
 				);
-			} else {
-				log("unattended: echo has no input transcription; the user's words route as an agent turn");
+			} else if (caps.speaks) {
+				log("unattended: echo has no input transcription; the model mediates, the words do not route as a turn");
 				ctx.ui.notify(
-					`unattended: the session for ${caps.model || "this model"} has no input transcription; your words reach the agent as a turn.`,
+					`unattended: ${caps.model || "this model"} hears your words and answers by voice; they do not reach the agent as text.`,
 					"warning",
 				);
 			}

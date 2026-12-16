@@ -79,6 +79,11 @@ export function capsLabel(caps: ProviderCaps): string {
  *   triggers the transcription);
  * - the unattended user transcript routes to the pi agent as a turn;
  * - prompts are not announced by voice.
+ * A conversation session without input transcription on a model that
+ * cannot speak (higgs) resolves the same way: the server only
+ * transcribes committed audio in a transcription session, and the model
+ * cannot mediate either, so the session is re-requested as transcription
+ * (ADR 0010) and the words become the agent turn themselves.
  * Debug text-only answers route the model reply to the console entry.
  * All other conversation specs pass through unchanged (same object).
  */
@@ -89,12 +94,15 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 		if (spec.id === "debug" && spec.debug?.responds) {
 			return { ...spec, agentTranscript: "entry" };
 		}
-		// A conversation session without input transcription cannot run the
-		// voice model as the unattended responder (ADR 0010): the user's words
-		// become the agent turn themselves, the hands-free path a
-		// transcription session already uses.
-		if (spec.id === "unattended" && caps.inputTranscript === false) {
-			return { ...spec, userTranscript: "turn" };
+		// A conversation session without input transcription on a model that
+		// cannot speak (higgs): the server only transcribes committed audio
+		// in a transcription session, and the model can only echo the words
+		// back as a reply. The session is re-requested as transcription
+		// (ADR 0010), the voxtral path: the words become the agent turn
+		// themselves. A speaking model (LFM3) keeps the conversation: it
+		// hears the audio directly and mediates (ADR 0011).
+		if (spec.id === "unattended" && caps.inputTranscript === false && !caps.speaks) {
+			return { ...spec, clientCommitResponse: false, userTranscript: "turn", announcePrompts: false };
 		}
 		return spec;
 	}
@@ -129,11 +137,19 @@ export interface SessionAdaptation {
  * - A transcription echo with `audio.output` (the model can talk back):
  *   pi-stt does not support spoken answers in an ASR session yet, so
  *   unattended warns; the transcript stays the only output.
+ * - A conversation echo without input transcription on a model that cannot
+ *   speak (higgs): the server never transcribes committed audio in a
+ *   conversation session, and the model can only echo the words back as a
+ *   reply. The session is re-requested as transcription (the voxtral path);
+ *   the server ASRs every committed turn and the words reach the agent as
+ *   a turn. The server fixes the session type after the first audio or
+ *   message, so the re-request goes out before the recorder starts.
  * - A conversation echo without `audio.output` (the model cannot speak):
  *   the default `output_modalities` ["audio"] would fail every
  *   `response.create` ("the model cannot generate audio"), so the session
  *   is re-requested with text-only output; the model answers in text, if
- *   at all.
+ *   at all. A transcription re-request above makes it moot: a
+ *   transcription session does not respond at all.
  */
 export function resolveSessionAdaptation(
 	spec: VoiceModeSpec,
@@ -145,6 +161,16 @@ export function resolveSessionAdaptation(
 			note: {
 				level: "warning",
 				message: `unattended: ${caps.model || "this model"} can talk back, but pi-stt does not support spoken answers in a transcription session yet. Your words reach the agent as text only.`,
+			},
+		};
+	}
+	if (caps.kind === "conversation" && !caps.speaks && caps.inputTranscript === false && spec.id === "unattended") {
+		return {
+			request: { sessionType: "transcription", withTools: false, createResponse: false },
+			log: "unattended: echo has no input transcription and no audio output; re-requested a transcription session",
+			note: {
+				level: "info",
+				message: `unattended: the session for ${caps.model || "this model"} transcribes your words and sends them to the agent as a turn.`,
 			},
 		};
 	}

@@ -624,11 +624,13 @@ test("dictate on a conversation gateway without audio output does not re-request
 	assert.match(env.notified[0][0], /^dictate ·/);
 });
 
-test("unattended on a conversation gateway without audio output requests text responses", async () => {
+test("unattended on a silent gateway without input transcription re-requests a transcription session", async () => {
 	// higgs-audio-v3-stt conversation echo: `audio.input` present, `transcription`
-	// dropped, no `audio.output`. Requesting the default `output_modalities`
-	// ["audio"] would fail with "the model cannot generate audio", so the
-	// session is re-requested with text-only output.
+	// dropped, no `audio.output`. The server only ASRs committed audio in a
+	// transcription session, and the model cannot mediate (it can only echo
+	// the words back as a reply), so the session is re-requested as
+	// transcription - the voxtral path: every committed turn is transcribed
+	// and the words reach the agent as a turn.
 	const env = setup(
 		[],
 		{
@@ -644,22 +646,45 @@ test("unattended on a conversation gateway without audio output requests text re
 	await flush();
 	const updates = env.socket.sent.filter((e) => e.type === "session.update");
 	assert.equal(updates.length, 2, "the session is re-requested after the caps");
-	assert.deepEqual(updates[1].session.output_modalities, ["text"], "the fallback is text-only output");
-	// the commit still requests a (text) response
+	assert.equal(updates[1].session.type, "transcription", "the fallback is an ASR session");
+	assert.deepEqual(updates[1].session.audio.input.transcription, {});
+	// the commit closes the turn; a transcription session never responds
 	pushMic(env, [true, true, false, false, false]);
 	const types = env.socket.sent.map((e) => e.type);
 	const commitIdx = types.indexOf("input_audio_buffer.commit");
-	const createIdx = types.indexOf("response.create");
 	assert.ok(commitIdx >= 0, "commit sent");
-	assert.ok(createIdx > commitIdx, "response.create after the commit");
-	// the words reach the agent as a turn (the session has no input
-	// transcription), and the model answers in text only
-	assert.ok(env.notified.some(([m, level]) => level === "warning" && /no input transcription/.test(m)));
-	assert.ok(env.notified.some(([m, level]) => level === "info" && /answers in text only/.test(m)));
+	assert.ok(!types.includes("response.create"), "transcription session: no response.create");
+	// the words reach the agent as a turn, transcribed server-side
+	assert.ok(env.notified.some(([m, level]) => level === "info" && /transcribes your words/.test(m)));
 	env.server(transcript("explain the audio module"));
 	assert.equal(env.pi.custom.length, 1, "the transcript triggers an agent turn");
 	assert.equal(env.pi.custom[0].message.content, "[USER] explain the audio module");
 	assert.deepEqual(env.pi.custom[0].options, { triggerTurn: true });
+});
+
+test("unattended on a speaking gateway without input transcription keeps the conversation", async () => {
+	// LFM3 echo: `audio.output` present, `transcription` absent. The model
+	// hears the audio directly and mediates (ADR 0011), so the session is
+	// not re-requested: no transcription switch, no text-only fallback.
+	const env = setup(
+		[],
+		{
+			...vadGate([true, true, false, false, false]),
+			sessionEcho: {
+				type: "realtime",
+				model: "liquid/LFM3-Audio-2B",
+				audio: {
+					input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null },
+					output: { format: { type: "audio/pcm", rate: 24000 }, voice: "female" },
+				},
+			},
+		},
+	);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
+	const updates = env.socket.sent.filter((e) => e.type === "session.update");
+	assert.equal(updates.length, 1, "no re-request: the model mediates in the conversation");
+	assert.equal(updates[0].session.type, "realtime");
 });
 
 test("vad off (default): no commit, appends continue (regression)", async () => {
