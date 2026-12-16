@@ -95,7 +95,7 @@ Codex truncates: 4 KiB per delegation field; 1,000 tokens of agent output; 8,192
 
 - The role of voice changes: the model talks and delegates. ADR 0001 is superseded, and the ongoing TTS/bridge work (`speech.ts`, `bridge.ts`, `docs/plano-implementacao.md`) is no longer the path.
 - Latency for simple conversation drops. Risk: the model answers something that should go to the agent. The prompt policy is the control, and it must be tested.
-- Changes `glossary.md` (terms: `background_agent`, handoff, steer, `[BACKEND]`).
+- Changes `GLOSSARY.md` (terms: `background_agent`, handoff, steer, `[BACKEND]`).
 
 ## Success criteria
 

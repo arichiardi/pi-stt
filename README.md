@@ -13,7 +13,7 @@ can transcribe on demand, not only in a live session.
 
 ```
 /stt-live
-  → opens a realtime session (microphone open, server VAD)
+  → opens a realtime session (microphone open, client VAD)
   → you speak; the voice model answers by voice
   → a work request → background_agent → a normal Pi agent turn
   → when it finishes, the result returns as [BACKEND] + function_call_output (ADR 0002)
@@ -22,11 +22,10 @@ can transcribe on demand, not only in a live session.
 
 ## Roadmap
 
-- **v1 (now):** realtime voice sessions over `/v1/realtime` (OpenAI Realtime).
-- **Next:** client-side VAD so the project works against self-hosted
-  `/v1/realtime` servers such as llama.cpp, which return `turn_detection: null`
-  and provide no server-side VAD.
-- **Later:** transcription agent tools - transcribe a file, a voice note, or a
+- **v1 (done):** realtime voice sessions over `/v1/realtime` (OpenAI Realtime),
+  client-side VAD for self-hosted `/v1/realtime` servers such as llama.cpp,
+  and session modes (dictate / unattended / debug).
+- **Next:** transcription agent tools - transcribe a file, a voice note, or a
   meeting on demand, outside a live session.
 
 ## Install
@@ -66,10 +65,12 @@ speech is:
 - **dictate** (default): appended to the editor (`setEditorText`); press ENTER to
   send it as a normal user turn. The voice model is a silent listener (no tools,
   no audio, no response).
-- **unattended** (experimental): appended to the session as a visible `[USER]` /
-  `[VOICE]` message without triggering a turn (`sendMessage` without `triggerTurn`),
-  so the agent sees and evaluates it in the model context; the voice model can
-  delegate work via `background_agent`.
+- **unattended** (experimental): your words reach the agent without ENTER. The
+  route is decided from the session echo (ADR 0006): on ASR-only providers and on
+  transcribe-only models (ADR 0012) the words become an agent turn directly;
+  on conversation providers they are a visible `[USER]` / `[VOICE]` message the
+  agent evaluates in the model context. The voice model can delegate work via
+  `background_agent`.
 - **debug**: link test, the pi session is not touched: no messages, no
   delegation, no startup context. Two variants, picked per provider by the
   `debugResponds` key in `stt.json`:

@@ -185,7 +185,7 @@ Wrap each step in try/catch; the last failure triggers the RMS fallback plus a w
 ## Files
 
 **New:** `src/audio/vad.ts`, `test/vad.test.ts`, this plan.
-**Modified:** `package.json` (dep), `src/config.ts` (`VadSettings` + merge + clamps), `src/realtime.ts` (`commit`, `turn_detection` null, barge-in), `src/index.ts` (`createGate`, `onFrame`, `onGateEvent`, mute/teardown reset, status), `README.md` (VAD section + macOS/brew note), `CHANGELOG.md`, `glossary.md`, tests.
+**Modified:** `package.json` (dep), `src/config.ts` (`VadSettings` + merge + clamps), `src/realtime.ts` (`commit`, `turn_detection` null, barge-in), `src/index.ts` (`createGate`, `onFrame`, `onGateEvent`, mute/teardown reset, status), `README.md` (VAD section + macOS/brew note), `CHANGELOG.md`, `GLOSSARY.md`, tests.
 
 ---
 

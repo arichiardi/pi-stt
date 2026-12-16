@@ -1,7 +1,7 @@
 {
 	"name": "@ar-llm/pi-stt",
-	"version": "0.1.0",
-	"description": "Speech-to-text for pi: full-duplex realtime voice (OpenAI Realtime /v1/realtime) plus, in time, transcription agent tools. Started from a fork of pi-voice-realtime.",
+	"version": "0.2.0",
+	"description": "Pi extension that adds live voice input (/stt-live): realtime dictation, hands-free unattended turns, and a debug link test over /v1/realtime.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/arichiardi/pi-stt.git"
@@ -11,7 +11,7 @@
 		"url": "https://github.com/arichiardi/pi-stt/issues"
 	},
 	"engines": {
-		"node": ">=22.6"
+		"node": ">=22.19.0"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",
@@ -30,7 +30,6 @@
 		"transcription"
 	],
 	"license": "MIT",
-	"private": false,
 	"type": "module",
 	"files": [
 		"src",
@@ -43,8 +42,7 @@
 	"pi": {
 		"extensions": [
 			"./src/index.ts"
-		],
-		"changelog": "https://github.com/arichiardi/pi-stt/blob/main/CHANGELOG.md"
+		]
 	},
 	"dependencies": {
 		"@ozymandiasthegreat/vad": "^2.0.7",
@@ -58,16 +56,6 @@
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
 		"@earendil-works/pi-ai": "*",
-		"@earendil-works/pi-tui": "*",
-		"@earendil-works/pi-agent-core": "*",
-		"typebox": "*"
-	},
-	"peerDependenciesMeta": {
-		"@earendil-works/pi-agent-core": {
-			"optional": true
-		},
-		"typebox": {
-			"optional": true
-		}
+		"@earendil-works/pi-tui": "*"
 	}
 }

@@ -11,7 +11,7 @@
 > replacement in `docs/adr/0002-paridade-codex-realtime-v2.md`. The current
 > implementation plan is `docs/plan-implementation.md`.
 
-Reference decisions: `docs/adr/0001-sessao-pi-unica-cabeca.md` and `glossary.md`. This plan does not implement anything yet.
+Reference decisions: `docs/adr/0001-sessao-pi-unica-cabeca.md` and `GLOSSARY.md`. This plan does not implement anything yet.
 
 ## Technical boundary
 
