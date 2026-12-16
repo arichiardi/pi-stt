@@ -68,6 +68,20 @@ test("a gateway that echoes no session leaves input transcription unknown", () =
 	assert.equal(parseProviderCaps({ object: "realtime.session", model: "m" }).inputTranscript, undefined);
 });
 
+test("a transcription echo with audio output is still ASR-only but speaks", () => {
+	// The pelagic-ai gateway may echo `audio.output` for an ASR model that
+	// can talk back; pi-stt does not use that capability yet.
+	const caps = parseProviderCaps({
+		type: "transcription",
+		audio: { input: { transcription: { model: "bosonai/higgs-audio-v3-stt" } }, output: {} },
+	});
+	assert.equal(caps.kind, "transcription");
+	assert.equal(caps.speaks, true);
+	assert.equal(caps.tools, false);
+	assert.equal(caps.inputTranscript, true);
+	assert.equal(capsLabel(caps), "transcription, speaks");
+});
+
 test("an empty tools array is no tools", () => {
 	const caps = parseProviderCaps({ type: "realtime", model: "m", tools: [] });
 	assert.equal(caps.tools, false);
@@ -86,8 +100,9 @@ test("junk input falls back to a tool-less conversation", () => {
 	assert.equal(parseProviderCaps(42).speaks, false);
 });
 
-test("capsLabel names the three shapes", () => {
+test("capsLabel names the four shapes", () => {
 	assert.equal(capsLabel(parseProviderCaps({ type: "transcription" })), "transcription only");
+	assert.equal(capsLabel(parseProviderCaps({ type: "transcription", audio: { output: {} } })), "transcription, speaks");
 	assert.equal(capsLabel(parseProviderCaps({ type: "realtime", audio: { output: {} } })), "conversation, speaks");
 	assert.equal(capsLabel(parseProviderCaps({ type: "realtime" })), "conversation, text");
 });

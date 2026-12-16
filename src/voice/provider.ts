@@ -36,6 +36,11 @@ export interface ProviderCaps {
  * An explicit `type: "transcription"` means ASR-only; anything else
  * (a `realtime` session, or a gateway that echoes no type) is
  * conversation.
+ *
+ * The `speaks` capability is deliberately independent of the session kind:
+ * a gateway may echo `audio.output` in a `transcription` session (e.g.
+ * higgs-audio-v3-stt on pelagic-ai). The flag reports what the echo says;
+ * whether a mode acts on it is a separate decision.
  */
 export function parseProviderCaps(session: unknown): ProviderCaps {
 	const s = (typeof session === "object" && session !== null ? session : {}) as Record<string, any>;
@@ -51,7 +56,7 @@ export function parseProviderCaps(session: unknown): ProviderCaps {
 	const inputTranscript: boolean | undefined = input ? Boolean(input.transcription) : undefined;
 	return {
 		kind,
-		speaks: kind === "conversation" && Boolean(s.audio?.output),
+		speaks: Boolean(s.audio?.output),
 		tools: kind === "conversation" && hasTools,
 		model: typeof model === "string" ? model : "",
 		inputTranscript,
@@ -60,7 +65,8 @@ export function parseProviderCaps(session: unknown): ProviderCaps {
 
 /** Short user-facing label for the detected capabilities. */
 export function capsLabel(caps: ProviderCaps): string {
-	if (caps.kind === "transcription") return "transcription only";
+	if (caps.kind === "transcription")
+		return caps.speaks ? "transcription, speaks" : "transcription only";
 	return caps.speaks ? "conversation, speaks" : "conversation, text";
 }
 
