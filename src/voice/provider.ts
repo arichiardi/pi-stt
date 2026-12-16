@@ -92,6 +92,23 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 }
 
 /**
+ * Connect-time capability rejection: the gateway refused to open a realtime
+ * session for the loaded model. The model is exposed only through the batch
+ * `/v1/audio/transcriptions` endpoint, which pi-stt does not drive yet.
+ */
+const NO_REALTIME_RE = /does not support realtime/i;
+
+/** True when a connect error is the gateway rejecting a non-realtime model. */
+export function isRealtimeUnsupportedError(error: Error): boolean {
+	return NO_REALTIME_RE.test(error.message);
+}
+
+/** User-facing connect message for a model with no realtime path. */
+export function realtimeUnsupportedMessage(model: string): string {
+	return `${model || "the model"} does not support realtime transcription. pi-stt supports only /v1/realtime sessions; batch /v1/audio/transcriptions models are not supported yet.`;
+}
+
+/**
  * One-line start notification: mode, model (caps), input contract, keys.
  */
 export function startNote(spec: VoiceModeSpec, caps: ProviderCaps): string {

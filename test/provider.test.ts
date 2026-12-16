@@ -3,7 +3,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { VOICE_MODES } from "../src/modes.ts";
-import { capsLabel, parseProviderCaps, resolveModeSpec, startNote } from "../src/voice/provider.ts";
+import { capsLabel, isRealtimeUnsupportedError, parseProviderCaps, realtimeUnsupportedMessage, resolveModeSpec, startNote } from "../src/voice/provider.ts";
+
+test("isRealtimeUnsupportedError matches the gateway rejection only", () => {
+	assert.equal(isRealtimeUnsupportedError(new Error("The current model does not support realtime transcription.")), true);
+	assert.equal(isRealtimeUnsupportedError(new Error("timed out connecting to voice")), false);
+	assert.equal(isRealtimeUnsupportedError(new Error("realtime connection closed (1006)")), false);
+});
+
+test("realtimeUnsupportedMessage names the model and the missing endpoint", () => {
+	const message = realtimeUnsupportedMessage("qwen/qwen3-asr-1.7b");
+	assert.match(message, /qwen\/qwen3-asr-1.7b/);
+	assert.match(message, /\/v1\/audio\/transcriptions/);
+});
+
+test("realtimeUnsupportedMessage without a model name still reads", () => {
+	assert.equal(
+		realtimeUnsupportedMessage(""),
+		"the model does not support realtime transcription. pi-stt supports only /v1/realtime sessions; batch /v1/audio/transcriptions models are not supported yet.",
+	);
+});
 
 test("a transcription session is ASR-only, model under audio.input.transcription", () => {
 	// The gateway's transcription echo has no top-level `model`.
