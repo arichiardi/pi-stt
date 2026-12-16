@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { VOICE_MODES } from "../src/modes.ts";
-import { capsLabel, isRealtimeUnsupportedError, parseProviderCaps, realtimeUnsupportedMessage, resolveModeSpec, startNote } from "../src/voice/provider.ts";
+import {
+	capsLabel,
+	isRealtimeUnsupportedError,
+	parseProviderCaps,
+	realtimeUnsupportedMessage,
+	resolveModeSpec,
+	resolveSessionAdaptation,
+	startNote,
+} from "../src/voice/provider.ts";
 
 test("isRealtimeUnsupportedError matches the gateway rejection only", () => {
 	assert.equal(isRealtimeUnsupportedError(new Error("The current model does not support realtime transcription.")), true);
@@ -149,6 +157,31 @@ test("resolution: a conversation spec passes through unchanged", () => {
 	const caps = parseProviderCaps({ type: "realtime" });
 	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps), VOICE_MODES.unattended);
 	assert.equal(resolveModeSpec(VOICE_MODES.dictate, caps), VOICE_MODES.dictate);
+});
+
+test("adaptation: unattended on a silent conversation echo re-requests text output", () => {
+	const caps = parseProviderCaps({ type: "realtime", model: "bosonai/higgs-audio-v3-stt" });
+	const a = resolveSessionAdaptation(VOICE_MODES.unattended, caps);
+	assert.deepEqual(a?.request, { outputModalities: ["text"] });
+	assert.match(a?.log ?? "", /no audio output/);
+	assert.equal(a?.note?.level, "info");
+	assert.match(a?.note?.message ?? "", /answers in text only/);
+});
+
+test("adaptation: a silent conversation echo is unchanged for non-audio modes", () => {
+	const caps = parseProviderCaps({ type: "realtime", model: "m" });
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.dictate, caps), undefined, "dictate already asks for text");
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.debug, caps), undefined, "debug never speaks");
+});
+
+test("adaptation: a speaking conversation echo needs no adaptation", () => {
+	const caps = parseProviderCaps({ type: "realtime", audio: { output: {} } });
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.unattended, caps), undefined);
+});
+
+test("adaptation: a plain ASR echo needs no adaptation", () => {
+	const caps = parseProviderCaps({ type: "transcription" });
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.unattended, caps), undefined);
 });
 
 test("startNote shows mode, model, caps, and the input contract", () => {

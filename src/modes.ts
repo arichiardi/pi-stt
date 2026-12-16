@@ -168,7 +168,9 @@ export function sessionUpdateFor(spec: VoiceModeSpec): SessionUpdateOptions {
 	return spec.id === "debug" ? debugSessionUpdate(spec) : spec.sessionUpdate;
 }
 
-/** The session can produce spoken replies. Debug never speaks. */
+/** The session update requests audio output (default `["audio"]`); the mode
+ * responds with spoken replies. Debug never speaks. Also the condition for
+ * the text-only re-request in `resolveSessionAdaptation` (provider.ts). */
 export function modeRespondsAudio(spec: VoiceModeSpec): boolean {
 	if (spec.id === "debug") return false;
 	return (spec.sessionUpdate.outputModalities ?? ["audio"]).includes("audio");

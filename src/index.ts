@@ -68,7 +68,7 @@ import { statusText } from "./ui/status.ts";
 import { TRANSCRIPT_ENTRY, VOICE_SPEECH_MESSAGE, registerVoiceRenderers } from "./ui/render.ts";
 import type { VoiceViewState } from "./ui/phases.ts";
 import { routeTranscript, type SpeechRole } from "./voice/transcript.ts";
-import { capsLabel, isRealtimeUnsupportedError, parseProviderCaps, realtimeUnsupportedMessage, resolveModeSpec, startNote, type ProviderCaps } from "./voice/provider.ts";
+import { capsLabel, isRealtimeUnsupportedError, parseProviderCaps, realtimeUnsupportedMessage, resolveModeSpec, resolveSessionAdaptation, startNote, type ProviderCaps } from "./voice/provider.ts";
 import { DelegationController } from "./voice/delegation.ts";
 import { nextView, type ViewEvent } from "./voice/state.ts";
 import { STT_COMMAND, completeActions, commandDescription, usageHint } from "./voice/commands.ts";
@@ -433,6 +433,15 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 					"warning",
 				);
 			}
+		}
+		// Post-connect adaptation: the echo revealed a capability mismatch the
+		// mode assumed. The decision is data (provider.ts); only the side
+		// effects stay here.
+		const adaptation = resolveSessionAdaptation(spec, caps);
+		if (adaptation) {
+			if (adaptation.request) current.updateSession(adaptation.request);
+			log(adaptation.log);
+			if (adaptation.note) ctx.ui.notify(adaptation.note.message, adaptation.note.level);
 		}
 		log(`caps kind=${caps.kind} speaks=${caps.speaks} tools=${caps.tools} inputTranscript=${caps.inputTranscript ?? "?"} model=${caps.model || "(none)"}`);
 		log(`session echo=${JSON.stringify(current.sessionInfo)}`);

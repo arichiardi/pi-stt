@@ -8,7 +8,8 @@
  * of truth, and `connect()` already awaits `session.updated`.
  */
 
-import type { VoiceModeSpec } from "../modes.ts";
+import { modeRespondsAudio, type VoiceModeSpec } from "../modes.ts";
+import type { SessionUpdateOptions } from "../realtime.ts";
 
 /** The session class the gateway opened for the loaded model. */
 export type ProviderKind = "transcription" | "conversation";
@@ -95,6 +96,47 @@ export function resolveModeSpec(spec: VoiceModeSpec, caps: ProviderCaps): VoiceM
 		userTranscript: spec.userTranscript === "session" ? "turn" : spec.userTranscript,
 		announcePrompts: false,
 	};
+}
+
+/**
+ * A post-connect adaptation: the session echo revealed a capability the mode
+ * assumed differently. The decision is data; the glue in index.ts applies the
+ * side effects (re-request, log, notify).
+ */
+export interface SessionAdaptation {
+	/** Overrides for a follow-up `session.update`, or undefined: no re-request. */
+	request?: SessionUpdateOptions;
+	/** One-line debug log: what changed and why. */
+	log: string;
+	/** User notification, or undefined when the adaptation is silent. */
+	note?: { level: "info" | "warning"; message: string };
+}
+
+/**
+ * Decide the post-connect adaptation for a mode spec against the detected
+ * provider caps. Modes that never respond by voice (dictate, debug) need no
+ * adaptation: their session shape already asks for what the model can do.
+ *
+ * A conversation echo without `audio.output` (the model cannot speak): the
+ * default `output_modalities` ["audio"] would fail every `response.create`
+ * ("the model cannot generate audio"), so the session is re-requested with
+ * text-only output; the model answers in text, if at all.
+ */
+export function resolveSessionAdaptation(
+	spec: VoiceModeSpec,
+	caps: ProviderCaps,
+): SessionAdaptation | undefined {
+	if (caps.kind === "conversation" && !caps.speaks && modeRespondsAudio(spec)) {
+		return {
+			request: { outputModalities: ["text"] },
+			log: `${spec.id}: no audio output in the echo; re-requested a text-only session`,
+			note: {
+				level: "info",
+				message: `the echo has no audio output for ${caps.model || "this model"}; the model answers in text only.`,
+			},
+		};
+	}
+	return undefined;
 }
 
 /**

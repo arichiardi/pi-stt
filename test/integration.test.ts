@@ -571,6 +571,59 @@ test("dictate on a gateway without input transcription re-requests an ASR sessio
 	assert.equal(env.notified.some(([, level]) => level === "warning"), false, "no warning for dictate");
 });
 
+test("dictate on a conversation gateway without audio output does not re-request the session", async () => {
+	// The text-only re-request is for modes that request a spoken response;
+	// dictate already opens a text-only conversation and stays unchanged.
+	const env = setup(
+		[],
+		{
+			...vadGate([true, true, false, false, false]),
+			sessionEcho: { type: "realtime", model: "bosonai/higgs-audio-v3-stt" },
+		},
+	);
+	await startVoice(env);
+	const updates = env.socket.sent.filter((e) => e.type === "session.update");
+	assert.equal(updates.length, 1, "dictate does not re-request the session");
+	assert.deepEqual(updates[0].session.output_modalities, ["text"]);
+	assert.equal(env.notified.length, 1, "no note: the session already asks for text only");
+	assert.equal(env.notified[0][1], "info");
+	assert.match(env.notified[0][0], /^dictate ·/);
+});
+
+test("unattended on a conversation gateway without audio output requests text responses", async () => {
+	// higgs-audio-v3-stt conversation echo: `audio.input` present, `transcription`
+	// dropped, no `audio.output`. Requesting the default `output_modalities`
+	// ["audio"] would fail with "the model cannot generate audio", so the
+	// session is re-requested with text-only output.
+	const env = setup(
+		[],
+		{
+			...vadGate([true, true, false, false, false]),
+			sessionEcho: {
+				type: "realtime",
+				model: "bosonai/higgs-audio-v3-stt",
+				audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null } },
+			},
+		},
+	);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
+	const updates = env.socket.sent.filter((e) => e.type === "session.update");
+	assert.equal(updates.length, 2, "the session is re-requested after the caps");
+	assert.deepEqual(updates[1].session.output_modalities, ["text"], "the fallback is text-only output");
+	// the commit still requests a (text) response
+	pushMic(env, [true, true, false, false, false]);
+	const types = env.socket.sent.map((e) => e.type);
+	const commitIdx = types.indexOf("input_audio_buffer.commit");
+	const createIdx = types.indexOf("response.create");
+	assert.ok(commitIdx >= 0, "commit sent");
+	assert.ok(createIdx > commitIdx, "response.create after the commit");
+	// both notifications are shown: the words do not reach the agent, and the
+	// model answers in text only
+	assert.ok(env.notified.some(([m, level]) => level === "warning" && /is not a speech-to-text/.test(m)));
+	assert.ok(env.notified.some(([m, level]) => level === "info" && /answers in text only/.test(m)));
+});
+
 test("vad off (default): no commit, appends continue (regression)", async () => {
 	const env = setup(); // createScorer default => off => null => pass-through gate
 	await startVoice(env);
