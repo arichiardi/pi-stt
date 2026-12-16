@@ -434,9 +434,9 @@ export default function (pi: ExtensionAPI, overrides: Partial<VoiceDeps> = {}) {
 				);
 			}
 		}
-		// Post-connect adaptation: the echo revealed a capability mismatch the
-		// mode assumed. The decision is data (provider.ts); only the side
-		// effects stay here.
+		// Post-connect adaptation (ADR 0010): the echo revealed a capability
+		// mismatch the mode assumed. The decision is data (provider.ts); only
+		// the side effects stay here.
 		const adaptation = resolveSessionAdaptation(spec, caps);
 		if (adaptation) {
 			if (adaptation.request) current.updateSession(adaptation.request);

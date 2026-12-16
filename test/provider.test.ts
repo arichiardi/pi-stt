@@ -126,6 +126,19 @@ test("resolution: a transcription session never responds and routes unattended a
 	assert.equal(VOICE_MODES.unattended.userTranscript, "session");
 });
 
+test("resolution: unattended on a transcription echo with audio output stays silent", () => {
+	// higgs-audio-v3-stt: the gateway echoes `audio.output`, but pi-stt does
+	// not support spoken answers in a transcription session yet, so the
+	// commit must not request a response.
+	const caps = parseProviderCaps({
+		type: "transcription",
+		audio: { input: { transcription: { model: "bosonai/higgs-audio-v3-stt" } }, output: {} },
+	});
+	const un = resolveModeSpec(VOICE_MODES.unattended, caps);
+	assert.equal(un.clientCommitResponse, false);
+	assert.equal(un.userTranscript, "turn");
+});
+
 test("resolution: dictate on a transcription session keeps the editor target", () => {
 	const caps = parseProviderCaps({ type: "transcription" });
 	const d = resolveModeSpec(VOICE_MODES.dictate, caps);
@@ -157,6 +170,24 @@ test("resolution: a conversation spec passes through unchanged", () => {
 	const caps = parseProviderCaps({ type: "realtime" });
 	assert.equal(resolveModeSpec(VOICE_MODES.unattended, caps), VOICE_MODES.unattended);
 	assert.equal(resolveModeSpec(VOICE_MODES.dictate, caps), VOICE_MODES.dictate);
+});
+
+test("adaptation: unattended on a speaking ASR echo warns, without re-request", () => {
+	const caps = parseProviderCaps({
+		type: "transcription",
+		audio: { input: { transcription: { model: "bosonai/higgs-audio-v3-stt" } }, output: {} },
+	});
+	const a = resolveSessionAdaptation(VOICE_MODES.unattended, caps);
+	assert.equal(a?.request, undefined, "no re-request: the commit never asks for a response");
+	assert.equal(a?.note?.level, "warning");
+	assert.match(a?.note?.message ?? "", /can talk back/);
+	assert.match(a?.note?.message ?? "", /does not support spoken answers/);
+});
+
+test("adaptation: a speaking ASR echo is silent for modes that never answer", () => {
+	const caps = parseProviderCaps({ type: "transcription", audio: { output: {} } });
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.dictate, caps), undefined);
+	assert.equal(resolveSessionAdaptation(VOICE_MODES.debug, caps), undefined);
 });
 
 test("adaptation: unattended on a silent conversation echo re-requests text output", () => {

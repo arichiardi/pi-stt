@@ -571,6 +571,40 @@ test("dictate on a gateway without input transcription re-requests an ASR sessio
 	assert.equal(env.notified.some(([, level]) => level === "warning"), false, "no warning for dictate");
 });
 
+test("unattended on an ASR gateway that echoes audio output never requests a response", async () => {
+	// higgs-audio-v3-stt: the gateway opens a transcription session and echoes
+	// `audio.output` (so `speaks` is true), but pi-stt does not support the
+	// model talking back yet, so the commit must not request a response.
+	const env = setup(
+		[],
+		{
+			...vadGate([true, true, false, false, false]),
+			sessionEcho: {
+				type: "transcription",
+				object: "realtime.transcription_session",
+				audio: { input: { transcription: { model: "bosonai/higgs-audio-v3-stt" } }, output: {} },
+			},
+		},
+	);
+	await env.pi.command("stt-live").handler("unattended", env.ctx);
+	await flush();
+	pushMic(env, [true, true, false, false, false]);
+	const types = env.socket.sent.map((e) => e.type);
+	const commitIdx = types.indexOf("input_audio_buffer.commit");
+	assert.ok(commitIdx >= 0, "commit sent");
+	assert.ok(!types.includes("response.create"), "no response.create against an ASR session");
+	// the spoken-answer capability is echoed but unsupported: the user is told
+	assert.ok(
+		env.notified.some(([m, level]) => level === "warning" && /can talk back/.test(m) && /does not support spoken answers/.test(m)),
+		"warns that spoken answers are not supported",
+	);
+	// the user's words still reach the pi agent as a turn
+	env.server(transcript("explain the audio module"));
+	assert.equal(env.pi.custom.length, 1, "the transcript triggers an agent turn");
+	assert.equal(env.pi.custom[0].message.content, "[USER] explain the audio module");
+	assert.deepEqual(env.pi.custom[0].options, { triggerTurn: true });
+});
+
 test("dictate on a conversation gateway without audio output does not re-request the session", async () => {
 	// The text-only re-request is for modes that request a spoken response;
 	// dictate already opens a text-only conversation and stays unchanged.

@@ -40,8 +40,9 @@ export interface ProviderCaps {
  *
  * The `speaks` capability is deliberately independent of the session kind:
  * a gateway may echo `audio.output` in a `transcription` session (e.g.
- * higgs-audio-v3-stt on pelagic-ai). The flag reports what the echo says;
- * whether a mode acts on it is a separate decision.
+ * higgs-audio-v3-stt on pelagic-ai). pi-stt does not use that capability
+ * yet; the flag surfaces it so the user is warned (the model can talk back,
+ * but that is not supported).
  */
 export function parseProviderCaps(session: unknown): ProviderCaps {
 	const s = (typeof session === "object" && session !== null ? session : {}) as Record<string, any>;
@@ -114,18 +115,32 @@ export interface SessionAdaptation {
 
 /**
  * Decide the post-connect adaptation for a mode spec against the detected
- * provider caps. Modes that never respond by voice (dictate, debug) need no
- * adaptation: their session shape already asks for what the model can do.
+ * provider caps (ADR 0010). Modes that never respond by voice (dictate,
+ * debug) need no adaptation: their session shape already asks for what the
+ * model can do.
  *
- * A conversation echo without `audio.output` (the model cannot speak): the
- * default `output_modalities` ["audio"] would fail every `response.create`
- * ("the model cannot generate audio"), so the session is re-requested with
- * text-only output; the model answers in text, if at all.
+ * - A transcription echo with `audio.output` (the model can talk back):
+ *   pi-stt does not support spoken answers in an ASR session yet, so
+ *   unattended warns; the transcript stays the only output.
+ * - A conversation echo without `audio.output` (the model cannot speak):
+ *   the default `output_modalities` ["audio"] would fail every
+ *   `response.create` ("the model cannot generate audio"), so the session
+ *   is re-requested with text-only output; the model answers in text, if
+ *   at all.
  */
 export function resolveSessionAdaptation(
 	spec: VoiceModeSpec,
 	caps: ProviderCaps,
 ): SessionAdaptation | undefined {
+	if (caps.kind === "transcription" && caps.speaks && spec.id === "unattended") {
+		return {
+			log: "unattended: echo has audio output in a transcription session; spoken answers are not supported yet",
+			note: {
+				level: "warning",
+				message: `unattended: ${caps.model || "this model"} can talk back, but pi-stt does not support spoken answers in a transcription session yet. Your words reach the agent as text only.`,
+			},
+		};
+	}
 	if (caps.kind === "conversation" && !caps.speaks && modeRespondsAudio(spec)) {
 		return {
 			request: { outputModalities: ["text"] },
